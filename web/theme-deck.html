@@ -1,0 +1,1396 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lagrang3 · Theme Deck</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:transparent;overflow:hidden;font:14px "Courier New",monospace;font-variant-numeric:tabular-nums;color:#ecede8}
+#stage{width:1920px;height:1080px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(var(--scale,1));}
+#tools{position:absolute;top:12px;left:20px;right:20px;display:flex;align-items:center;gap:10px;background:#171a1c;padding:11px 14px;border:1px solid #677071;border-radius:4px;z-index:3}
+button,select{font:600 14px monospace;color:#e9eeeb;background:#252d2d;border:1px solid #63706d;padding:7px;cursor:pointer}button[aria-pressed=true]{color:#09100f;background:#9ce3c2}button:focus-visible,select:focus-visible{outline:2px solid #ffb000}#tools strong{white-space:nowrap}#tools .gap{margin-left:auto}#restore{position:absolute;right:12px;top:12px;opacity:0}#restore:hover,#restore:focus-visible{opacity:1}[hidden]{display:none!important}
+#strip{position:absolute;bottom:0;width:100%;height:270px;display:grid;grid-template-columns:310px 362px 310px 400px 1fr;gap:7px;padding:7px;background:#121517;border-top:3px solid var(--trim)}
+#stage[data-theme=A]{--trim:#738780}#stage[data-theme=B]{--trim:#ff5500}#stage[data-theme=C]{--trim:#00e5ff}
+.module{position:relative;min-width:0;height:100%;display:flex;flex-direction:column;align-self:end;overflow:hidden;transition:height .24s;background:var(--case);color:var(--fg);border:3px outset var(--metal);padding:5px 8px 7px}
+.module[data-skin=A]{--case:#1e2022;--metal:#545e5e;--fg:#d8e5df;--ink:#00ff9c;--glass:#0a0d0c;--accent:#ffb000}
+.module[data-skin=B]{--case:#2b302c;--metal:#686e5d;--fg:#e6e2c5;--ink:#141812;--glass:#9fb09e;--accent:#ff5500;border-radius:5px;border-style:ridge}
+.module[data-skin=C]{--case:#06090e;--metal:#006582;--fg:#b6faff;--ink:#00e5ff;--glass:#06090e;--accent:#ff1744;border:1px solid var(--metal);padding:2px}
+.module header{display:flex;align-items:center;gap:8px;height:32px;flex:none;text-transform:uppercase;font:800 18px Arial,sans-serif;letter-spacing:.045em}.module header:before{content:"";width:8px;height:8px;border-radius:50%;background:linear-gradient(45deg,transparent 43%,#151818 44% 55%,transparent 56%),linear-gradient(-45deg,#89938a 43%,#151818 44% 55%,#89938a 56%);box-shadow:0 0 0 2px #111}.module header small{font:700 12px monospace;background:#101213;color:#e5e8de;padding:3px 5px;margin-left:auto;transform:rotate(-2deg);box-shadow:1px 2px #070807}.module[data-skin=B] header{font-weight:900;letter-spacing:.08em}.module[data-skin=C] header{display:none}.module[data-skin=C] canvas{border:0}
+canvas{width:100%;min-height:0;flex:1;background:var(--glass);border:1px solid var(--metal)}.module[data-skin=A]:after{content:"";position:absolute;inset:37px 9px 8px;pointer-events:none;background:linear-gradient(115deg,transparent 30%,#ffffff0a 31% 40%,transparent 41%),repeating-linear-gradient(0deg,#0001 0 1px,transparent 1px 4px)}
+#stage.diag .module:is(:nth-child(1),:nth-child(2),:nth-child(5)){height:calc(100% + 96px)}
+.hot{outline:3px solid #ff2748;outline-offset:-3px;animation:warn 1s ease-in-out infinite alternate}@keyframes warn{to{outline-color:#8f172b}}
+@media(prefers-reduced-motion:reduce){*,*:after{transition:none!important;animation:none!important}}
+</style></head><body><main id="stage" data-theme="C"><nav id="tools" aria-label="Prototype controls"><strong>DEV / THEME DECK</strong><select id="theme" aria-label="Dashboard flavor"><option value="A">A · BEBOP AVIONICS</option><option value="B">B · FIELD RECON</option><option value="C" selected>C · MAGI MAINFRAME</option></select><select id="module" aria-label="Module to customize"></select><select id="variant" aria-label="Module variant"><option value="">Follow theme</option><option value="A">Avionics</option><option value="B">Field recon</option><option value="C">Bio-lab</option></select><button id="hijack" class="gap">Trigger Sub/Raid Hijack</button><button id="thermal">High VRAM temp</button><button id="idle">Audio idle</button><button id="diag">Diagnostics [D]</button><button id="hide">Hide [H]</button></nav><button id="restore" hidden>Show theme deck [H]</button><section id="strip" aria-label="Ship instruments"></section></main>
+<script>(() => {
+  // web/artwork/magi-radar-motion.js
+  var RADAR_SPEED = 0.8;
+  var RADAR_PERIOD = Math.PI * 2 / RADAR_SPEED;
+  var SPAWN = 0.35;
+  var MORPH = 0.2;
+  var STEP = 0.12;
+  var END_STEP = 2;
+  var TRAIL_SWEEPS = 4;
+  var TRAIL_AGE = RADAR_PERIOD * TRAIL_SWEEPS;
+  var QUIET_MS = RADAR_PERIOD * 3e3;
+  var ETA = 1e-8;
+  var clamp = (value) => Math.min(1, Math.max(0, value));
+  var angle = (point) => Math.atan2(point.y, point.x);
+  var position = (from, to, t) => ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
+  function crossing(after, point) {
+    const first = angle(point) / RADAR_SPEED;
+    return first + (Math.floor((after - first) / RADAR_PERIOD) + 1) * RADAR_PERIOD;
+  }
+  function clearance(point, from, to) {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    if (!dx && !dy) return Math.hypot(point.x - from.x, point.y - from.y);
+    const f = clamp(((point.x - from.x) * dx + (point.y - from.y) * dy) / (dx * dx + dy * dy));
+    return Math.hypot(point.x - from.x - f * dx, point.y - from.y - f * dy);
+  }
+  function pathsTooClose(a, b, c, d) {
+    if (clearance(c, a, b) < 0.16 || clearance(d, a, b) < 0.16 || clearance(a, c, d) < 0.16 || clearance(b, c, d) < 0.16) return true;
+    const side = (u, v, w) => (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x);
+    return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+  }
+  function createRadarMotion() {
+    const tracks = /* @__PURE__ */ new Map();
+    let stream, wasReduced = false;
+    function update(contacts, time, now, reduced2, startedAt, settled = []) {
+      if (startedAt !== stream) {
+        tracks.clear();
+        stream = startedAt;
+      }
+      const keys = /* @__PURE__ */ new Set();
+      for (const [index, contact] of contacts.entries()) {
+        const key = contact.key ?? index;
+        keys.add(key);
+        const track = tracks.get(key);
+        if (track && contact.x === track.home.x && contact.y === track.home.y) {
+          if (track.contact.tier !== contact.tier) {
+            track.morphAt = reduced2 || settled.includes(key) ? -Infinity : time;
+            track.oldRole = track.contact.tier;
+          }
+          track.contact = contact;
+          continue;
+        }
+        const home = { x: contact.x, y: contact.y }, bearing = angle(home);
+        const fresh = !reduced2 && !settled.includes(key) && now - contact.acquiredAt < 2200;
+        tracks.set(key, {
+          home,
+          point: home,
+          contact,
+          tangent: { x: -Math.sin(bearing), y: Math.cos(bearing) },
+          step: 0,
+          direction: 1,
+          trail: [],
+          start: fresh ? time : -Infinity,
+          morphAt: -Infinity,
+          lastPing: -Infinity,
+          nextPing: crossing(time + (fresh ? SPAWN : 0), home)
+        });
+      }
+      for (const key of tracks.keys()) if (!keys.has(key)) tracks.delete(key);
+    }
+    function sample(time, now, reduced2) {
+      const output = [];
+      for (const track of tracks.values()) {
+        const { contact } = track;
+        const quiet = now - (contact.lastSeen ?? now) >= QUIET_MS;
+        if (reduced2) {
+          if (track.hop) track.point = track.hop.to;
+          track.hop = null;
+          track.trail.length = 0;
+          track.start = track.morphAt = track.lastPing = -Infinity;
+        } else {
+          if (wasReduced) track.nextPing = crossing(time, track.point);
+          if (track.hop && time >= track.hop.until) {
+            track.point = track.hop.to;
+            if (track.trail.length === TRAIL_SWEEPS) track.trail.shift();
+            track.trail.push(track.hop);
+            track.hop = null;
+          }
+          if (!track.hop && time + ETA >= track.nextPing) {
+            track.lastPing = time;
+            const step = track.step + track.direction;
+            if (!quiet && Math.abs(step) > END_STEP) {
+              track.direction *= -1;
+              track.turning = true;
+            } else if (!quiet) {
+              const to = { x: track.home.x + track.tangent.x * STEP * step, y: track.home.y + track.tangent.y * STEP * step };
+              let room = true;
+              for (const other of tracks.values()) {
+                if (other === track) continue;
+                if (clearance(other.home, track.point, to) < 0.16 || clearance(other.point, track.point, to) < 0.16 || other.hop && pathsTooClose(track.point, to, other.hop.from, other.hop.to)) {
+                  room = false;
+                  break;
+                }
+              }
+              if (room) {
+                if (track.turning) track.trail.length = 0;
+                track.turning = false;
+                track.step = step;
+                track.hop = { from: track.point, to, at: time, until: crossing(time + RADAR_PERIOD / 2, to) };
+              } else {
+                track.direction *= -1;
+                track.turning = true;
+              }
+            }
+            track.nextPing = track.hop?.until ?? crossing(time + RADAR_PERIOD / 2, track.point);
+          }
+        }
+        while (track.trail.length && time - track.trail[0].until >= TRAIL_AGE) track.trail.shift();
+        const trail = track.trail.map(({ from, to, until }) => ({ from, to, alpha: 1 - (time - until) / TRAIL_AGE }));
+        let point = track.point;
+        if (track.hop) {
+          const { from, to, at, until } = track.hop;
+          point = position(from, to, clamp((time - at) / (until - at)));
+          if (trail.length) trail.push({ from, to: point, alpha: 1 });
+        }
+        output.push({
+          ...contact,
+          ...point,
+          ping: reduced2 ? 0 : clamp(1 - (time - track.lastPing) / 1.25),
+          spawn: clamp((time - track.start) / SPAWN),
+          morph: clamp((time - track.morphAt) / MORPH),
+          oldRole: track.oldRole,
+          trail,
+          quietFor: Math.max(0, now - (contact.lastSeen ?? now) - QUIET_MS)
+        });
+      }
+      wasReduced = reduced2;
+      return output;
+    }
+    return { update, sample };
+  }
+
+  // web/artwork/console-graphics.js
+  var CONSOLE_COLORS = Object.freeze({ shell: "#1e2022", edge: "#50575a", lip: "#303638", shadow: "#101213", glass: "#0a0d0c", green: "#00ff9c", cyan: "#67e7ed", amber: "#ffb000", red: "#ff2a2a", muted: "#8e969a", white: "#d5dbd6", dim: "#193b30" });
+  var CONSOLE_MODULES = Object.freeze([[0, 270, "01 / POWER + THERMALS"], [278, 390, "02 / HYBRID COMPUTE"], [676, 255, "03 / MEMORY + LINK"], [939, 350, "04 / MAGNETIC AUDIO"], [1297, 557, "Lagrang3 / COMMS // CH-01"]]);
+  var segmenter = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+  var graphemes = (value) => Array.from(segmenter.segment(String(value ?? "")), (s) => s.segment);
+
+  // web/artwork/magi-instruments.js
+  var MAGI_PALETTE = {
+    bg: "#06090e",
+    ink: "#00e5ff",
+    secondary: "#71acef",
+    accent: "#ff1744",
+    grid: "#004466",
+    white: "#d4fbff",
+    edge: "#006582",
+    chassis: "#121517",
+    warm: "#ffb86c",
+    aux: "#8ca6ff",
+    hotDim: "#9b1232",
+    speedColors: ["#d4fbff", "#ffb86c", "#71acef"],
+    speedNeedle: "#79d08a",
+    speedIdle: "#ff1744",
+    radarMarks: { sub: "#bd9afe", follow: "#ff8293", viewer: "#ffa18c", mod: "#ffad57", bits: "#f6dd73" }
+  };
+  var TAU = Math.PI * 2;
+  var clamp2 = (value, min, max) => Math.min(max, Math.max(min, value));
+  var chain = (length, point) => Array.from({ length }, (_, i) => point(i));
+  var percent = (value) => Number.isFinite(value) ? Math.round(value) + "%" : "\u2014";
+  var tempLabel = (value) => Number.isFinite(value) ? Math.round(value) + "\xB0C" : "\u2014";
+  var rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  function mix(a, b, fraction) {
+    const target = rgb(b);
+    return "#" + rgb(a).map(
+      (channel, i) => Math.round((channel + (target[i] - channel) * fraction) * 255).toString(16).padStart(2, "0")
+    ).join("");
+  }
+  function magiSurface(ctx, width, height) {
+    if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(width, height);
+    const canvas = ctx.canvas?.ownerDocument?.createElement("canvas");
+    return canvas && Object.assign(canvas, { width, height });
+  }
+  var patterns = /* @__PURE__ */ new WeakMap();
+  function honeycomb(ctx, color) {
+    const cached = patterns.get(ctx);
+    if (cached?.color === color) return cached.pattern;
+    const tile = magiSurface(ctx, 54, 46);
+    if (!tile) return null;
+    const p = tile.getContext("2d");
+    p.strokeStyle = color;
+    p.globalAlpha = 0.22;
+    for (let row = -1; row <= 2; row++) {
+      for (let col = -1; col <= 2; col++) {
+        const x = col * 27 + (row % 2 ? 13 : 0), y = row * 23;
+        p.beginPath();
+        for (let i = 0; i <= 6; i++) {
+          const a = i * TAU / 6;
+          p.lineTo(x + 15 * Math.cos(a), y + 15 * Math.sin(a));
+        }
+        p.stroke();
+      }
+    }
+    const pattern = ctx.createPattern(tile, "repeat");
+    patterns.set(ctx, { color, pattern });
+    return pattern;
+  }
+  var textMetrics = /* @__PURE__ */ new WeakMap();
+  function measure(p, value, size, bold, maxWidth = Infinity) {
+    let cache = textMetrics.get(p);
+    if (!cache) textMetrics.set(p, cache = /* @__PURE__ */ new Map());
+    const key = JSON.stringify([value, size, bold, maxWidth]);
+    const cached = cache.get(key);
+    if (cached) return cached;
+    p.font = `${bold ? 700 : 400} ${size}px monospace`;
+    const width = p.measureText(value).width;
+    let text = value;
+    if (width > maxWidth) {
+      const chars = graphemes(value);
+      let low = 0, high = chars.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (p.measureText(chars.slice(0, mid).join("") + "\u2026").width <= maxWidth) low = mid;
+        else high = mid - 1;
+      }
+      text = chars.slice(0, low).join("") + "\u2026";
+    }
+    const result = { text, width };
+    if (cache.size >= 128) cache.delete(cache.keys().next().value);
+    cache.set(key, result);
+    return result;
+  }
+  function magiInstrument(p, w, h, colors2 = MAGI_PALETTE) {
+    const { bg, ink, secondary, accent, grid, white, warm, aux } = colors2;
+    function rect(x, y, w2, h2, color) {
+      p.fillStyle = color;
+      p.fillRect(x, y, w2, h2);
+    }
+    function path(points, color, width = 1, fill = false) {
+      if (!points.length) return;
+      p.beginPath();
+      p.moveTo(...points[0]);
+      for (let i = 1; i < points.length; i++) p.lineTo(...points[i]);
+      if (fill) {
+        p.closePath();
+        p.fillStyle = color;
+        p.fill();
+      } else {
+        p.strokeStyle = color;
+        p.lineWidth = width;
+        p.stroke();
+      }
+    }
+    function circle(x, y, radius, color, fill = false) {
+      p.beginPath();
+      p.arc(x, y, radius, 0, TAU);
+      if (fill) {
+        p.fillStyle = color;
+        p.fill();
+      } else {
+        p.strokeStyle = color;
+        p.lineWidth = 1;
+        p.stroke();
+      }
+    }
+    function label(value, x, y, size = 14, color = white, bold = false, align = "left", maxWidth) {
+      p.font = `${bold ? 700 : 400} ${size}px monospace`;
+      p.fillStyle = color;
+      p.textAlign = align;
+      if (maxWidth) p.fillText(String(value), x, y, maxWidth);
+      else p.fillText(String(value), x, y);
+    }
+    function bar(x, y, width, height, ratio, count) {
+      const step = width / count;
+      for (let i = 0; i < count; i++) rect(x + i * step, y, step - 2, height, i < count * ratio ? ink : grid);
+    }
+    function clip(x, y, width, height, draw) {
+      p.save();
+      p.beginPath();
+      p.rect(x, y, width, height);
+      p.clip();
+      draw();
+      p.restore();
+    }
+    function glow(color, blur, draw) {
+      p.save();
+      p.shadowColor = color;
+      p.shadowBlur = blur;
+      draw();
+      p.restore();
+    }
+    function background() {
+      rect(0, 0, w, h, bg);
+      const pattern = honeycomb(p, grid);
+      if (pattern) rect(0, 0, w, h, pattern);
+    }
+    return { p, w, h, ...colors2, rect, path, circle, label, bar, clip, glow, background };
+  }
+  function magiPower(d, data) {
+    const { w, h, ink, white, warm, secondary, grid, path, label, rect } = d;
+    const { batteryPct, powerWatts, powerState } = data;
+    const flow = Number.isFinite(powerWatts) ? `${powerWatts > 0 ? "+" : ""}${powerWatts.toFixed(1)} W` : "\u2014 W";
+    label("BATTERY", 10, 21, 15, secondary, true);
+    label(powerState, w - 10, 21, 15, ink, true, "right");
+    label(percent(batteryPct), 10, 72, 44, ink, true);
+    label(flow, w - 10, 71, 30, powerWatts < 0 ? warm : white, true, "right", w - 128);
+    const cellRadius = h < 205 ? 10 : 12;
+    const corners = chain(6, (i) => [
+      Math.cos(i * TAU / 6) * cellRadius,
+      Math.sin(i * TAU / 6) * cellRadius
+    ]);
+    for (let i = 0; i < 20; i++) {
+      const x2 = 22 + i % 10 * (w - 46) / 9, y2 = 92 + Math.floor(i / 10) * (cellRadius * 1.76);
+      const lit = i < batteryPct / 5;
+      path([...corners, corners[0]].map(([dx, dy]) => [x2 + dx, y2 + dy]), lit ? ink : grid, 1, lit);
+    }
+    const x = 12, width = w - 24, mid = w / 2, y = h - 46;
+    rect(x, y, width, 13, grid);
+    const flowWidth = Number.isFinite(powerWatts) ? clamp2(powerWatts / 60, -1, 1) * width / 2 : 0;
+    if (flowWidth) rect(mid + Math.min(0, flowWidth), y, Math.abs(flowWidth), 13, flowWidth < 0 ? warm : ink);
+    rect(mid - 0.5, y - 4, 1, 20, white);
+    label("\u221260", x, h - 15, 14, secondary);
+    label("0", mid, h - 15, 14, secondary, false, "center");
+    label("+60 W", w - x, h - 15, 14, secondary, false, "right");
+  }
+  function magiTemperature(d, { gpuTemp, cpuTemp, hot }, t) {
+    const { w, ink, warm, accent, grid, path, label, rect } = d;
+    const gpu = Number.isFinite(gpuTemp), cpu = Number.isFinite(cpuTemp);
+    const showCpu = cpu && (!gpu || Math.floor(t / 6) % 2 === 1);
+    const temp = showCpu ? cpuTemp : gpuTemp;
+    const color = showCpu ? warm : ink;
+    const left = 10, right = w - 10, base = 81;
+    rect(left, 44, right - left, 1, grid);
+    label(showCpu ? "CPU TEMP" : "GPU TEMP", left, 65, 16, color, true);
+    label(tempLabel(temp), right, 67, 26, color, true, "right");
+    if (hot) label("THERMAL LIMIT", w / 2, 65, 13, accent, true, "center");
+    rect(left, base, right - left, 1, grid);
+    if (Number.isFinite(temp)) {
+      const x = left + 7 + clamp2((temp - 40) / 60, 0, 1) * (right - left - 14);
+      path([[left, base], [x - 6, base], [x, base - 10], [x + 6, base], [right, base]], color, 2);
+    }
+    [40, 60, 80, 100].forEach((degrees, i, ticks) => {
+      const x = left + (right - left) * (degrees - 40) / 60;
+      rect(x, base + 3, 1, 3, color);
+      label(degrees + "\xB0", x, 99, 12, color, false, i === 0 ? "left" : i === ticks.length - 1 ? "right" : "center");
+    });
+  }
+  function magiCompute(d, data, t) {
+    const { w, h, bg, ink, white, warm, secondary, rect, label, path } = d;
+    data.gpus.forEach(({ name, load, status }, i) => {
+      const x = 10 + i * w / 2, width = w / 2 - 20, color = i ? warm : ink;
+      label(name, x, 21, 16, color, true, "left", width - 67);
+      label(status || percent(load), x + width, 21, status ? 14 : 21, white, true, "right");
+      const filled = Number.isFinite(load) ? Math.floor(clamp2(load, 0, 100) / 10) : 0;
+      const step = width / 10, size = Math.min(11, step - 3);
+      const outline = mix(bg, color, 0.55);
+      for (let square = 0; square < 10; square++) {
+        const xCell = x + square * step;
+        if (square < filled) rect(xCell, 27, size, size, color);
+        else {
+          d.p.strokeStyle = outline;
+          d.p.lineWidth = 1;
+          d.p.strokeRect(xCell + 0.5, 27.5, size - 1, size - 1);
+        }
+      }
+    });
+    magiTemperature(d, data, t);
+    label("CPU " + percent(data.cpuLoad), 10, 125, 26, white, true);
+    const threads = data.threads;
+    if (threads.length) label(threads.length + " THREADS", w - 10, 123, 15, secondary, false, "right");
+    const top = 132, bottom = h - 9, depth = 5, chartHeight = bottom - top;
+    data.gpus.forEach(({ load }, i) => {
+      if (!Number.isFinite(load)) return;
+      path(chain(65, (p) => {
+        const a = p * TAU / 64;
+        return [
+          66 + Math.sin(a * (i + 2) + t * 0.5) * 48,
+          (top + bottom) / 2 + Math.sin(a * (i + 1)) * (0.25 + load / 135) * chartHeight * 0.46
+        ];
+      }), i ? warm : ink);
+    });
+    const mesh = chain(depth, (row) => threads.map((value, i) => [
+      136 + i * (w - 177) / Math.max(1, threads.length - 1) + row * 8,
+      bottom - row * 9 - (Number.isFinite(value) ? value / 100 : 0) * Math.max(4, chartHeight - 38)
+    ]));
+    for (const row of mesh) {
+      let run = [];
+      row.forEach((point, i) => {
+        if (Number.isFinite(threads[i])) run.push(point);
+        else {
+          path(run, ink);
+          run = [];
+        }
+      });
+      path(run, ink);
+    }
+    threads.forEach((value, i) => {
+      if (Number.isFinite(value)) path(mesh.map((row) => row[i]), secondary);
+    });
+  }
+  function magiMemory(d, data, t) {
+    const { w, h, white, ink, secondary, grid, accent, aux, warm, bg, rect, label, path, circle } = d;
+    const { ramUsed, ramTotal, storagePct, netPing } = data;
+    const ram = Number.isFinite(ramUsed) && ramTotal > 0 ? clamp2(ramUsed / ramTotal, 0, 1) : 0;
+    const bottom = h - 99, width = w / 2 - 25;
+    for (const [i, fraction] of [ram, clamp2(storagePct / 100, 0, 1)].entries()) {
+      const x = 12 + i * w / 2, tank = x + 2, color = i ? aux : ink;
+      const labelText = i ? "STORAGE" : ramTotal > 0 ? "RAM / " + Number(ramTotal.toFixed(1)) + "G" : "RAM";
+      label(labelText, x, 24, 17, white, true, "left", width);
+      path([[tank, 35], [tank, bottom], [tank + width, bottom], [tank + width, 35]], secondary, 2);
+      const level = (bottom - 37) * fraction;
+      if (level > 0) {
+        rect(tank + 2, bottom - level, width - 4, level, mix(bg, color, 0.24));
+        rect(tank + 2, bottom - level, width - 4, 2, color);
+      }
+      for (let j = 0; j <= 5; j++) rect(tank + 1, 38 + j * (bottom - 40) / 5, 12, 1, secondary);
+      const value = i ? percent(storagePct) : Number.isFinite(ramUsed) ? ramUsed.toFixed(1) + (data.ramUnit || " GB") : "\u2014";
+      label(value, x, h - 65, 30, white, true, "left", width + 4);
+    }
+    rect(10, h - 53, w - 20, 1, grid);
+    const ping = Number.isFinite(netPing) ? String(Math.round(netPing)).padStart(3, "0") : data.netStatus || "\u2014";
+    label(ping + (Number.isFinite(netPing) ? " ms" : ""), w / 2, h - 22, 27, netPing >= 100 ? accent : white, true, "center");
+    const left = 69, right = w - 56, y = h - 12;
+    label("LOCAL", 12, h - 8, 14, secondary, true);
+    label("NET", w - 12, h - 8, 14, secondary, true, "right");
+    path([[left, y], [right, y]], secondary);
+    circle(left, y, 4, warm);
+    circle(right, y, 4, warm);
+    if (Number.isFinite(netPing)) circle(left + (right - left) * (netPing >= 100 ? 0.5 : t * 0.7 % 1), y, 4, netPing >= 100 ? accent : warm, true);
+  }
+  function tapeTransport(d, y, phase2) {
+    const { bg, grid, white, ink, secondary, warm, rect, path, circle } = d;
+    const top = y - 39, bottom = y + 39;
+    path([
+      [13, top],
+      [163, top],
+      [163, bottom - 9],
+      [154, bottom],
+      [22, bottom],
+      [13, bottom - 9]
+    ], grid, 1, true);
+    path([
+      [13, top],
+      [163, top],
+      [163, bottom - 9],
+      [154, bottom],
+      [22, bottom],
+      [13, bottom - 9],
+      [13, top]
+    ], secondary);
+    rect(23, y - 23, 130, 46, bg);
+    path([[46, y - 20], [130, y - 20], [130, y + 20], [46, y + 20]], warm);
+    for (const [i, x] of [46, 130].entries()) {
+      circle(x, y, 21, secondary, true);
+      circle(x, y, 17, grid, true);
+      for (let spoke = 0; spoke < 6; spoke++) {
+        const a = phase2 * (i ? 1.18 : 0.84) + spoke * TAU / 6;
+        path([
+          [x + Math.cos(a) * 8, y + Math.sin(a) * 8],
+          [x + Math.cos(a) * 15, y + Math.sin(a) * 15]
+        ], white, 2);
+      }
+      circle(x, y, 5, ink, true);
+    }
+  }
+  function magiAudio(d, data, t) {
+    const { w, h, ink, secondary, white, accent, warm, grid, bg, rect, label, path, circle, p, clip } = d;
+    const { artist, title, playing, spectrum, phase: phase2, trackTime, idleMix: idleMix2, uptime, clock, flash } = data;
+    label(playing ? "\u25B6" : "\u2161", 12, 28, 21, ink, true);
+    label(measure(p, artist, 21, true, w - 53).text, 43, 29, 21, secondary, true, "left", w - 53);
+    const track = title || "NO TRACK";
+    const measured = measure(p, track, 30, true, data.reduced ? w - 24 : Infinity);
+    const overflow = Math.max(0, measured.width - (w - 24));
+    clip(12, 36, w - 24, 33, () => {
+      const offset = overflow && !data.reduced ? clamp2(trackTime * 37 % (overflow + 140) - 56, 0, overflow) : 0;
+      label(measured.text, 12 - offset, 61, 30, white, true);
+    });
+    const top = 76, y = (h + top) / 2, r = Math.min(70, (h - top - 16) / 2), x = 88;
+    if (data.transport === "tape") tapeTransport(d, y, phase2);
+    else {
+      rect(x - r - 7, y - r - 6, 2 * r + 14, 2 * r + 12, grid);
+      rect(x - r - 4, y - r - 3, 2 * r + 8, 2 * r + 6, bg);
+      circle(x, y, r, secondary, true);
+      circle(x, y, r - 6, grid, true);
+      for (let i = 0; i < 5; i++) {
+        const a = phase2 + i * TAU / 5;
+        path([
+          [x + Math.cos(a) * 21, y + Math.sin(a) * 21],
+          [x + Math.cos(a + 0.4) * (r - 8), y + Math.sin(a + 0.4) * (r - 8)]
+        ], i % 2 ? secondary : ink, 3);
+      }
+      circle(x, y, 17, bg, true);
+      circle(x, y, 9, white);
+    }
+    const left = 175, base = h - 15, step = (w - left - 10) / spectrum.length;
+    spectrum.forEach((value, i) => {
+      const x2 = left + i * step, y2 = base - (playing ? value : 0) * (base - top);
+      rect(x2, y2, 3, base - y2 + 1, data.transport === "tape" ? warm : ink);
+      rect(x2 - 2, y2, 7, 2, white);
+    });
+    if (idleMix2 > 0) {
+      p.save();
+      p.globalAlpha = idleMix2;
+      rect(0, top, w, h - top, bg);
+      for (let i = -4; i <= 4; i++) path([[w / 2 + i * 13, 115], [w / 2 + i * 66, h]], grid);
+      for (let i = 0; i < 5; i++) rect(0, 115 + ((i + t * 0.25) % 5) ** 2 * 4, w, 1, grid);
+      label("STREAM UPTIME", 12, 102, 16, secondary, true);
+      label(uptime, 12, 139, 32, white, true);
+      label(clock, w - 12, h - 12, 23, ink, true, "right");
+      p.restore();
+    }
+    if (flash) {
+      rect(0, 0, w, h, bg);
+      for (let i = 0; i < 8; i++) rect((i * 37 + Math.floor(t * 12) * 17) % w, 12 + i * 24, 32 + i * 3, 2, grid);
+      rect(10, 31, w - 20, 4, accent);
+      label("INCOMING TRANSMISSION", 14, 79, 23, white, true);
+      label("// " + flash.type, 14, 136, 42, ink, true);
+      label(measure(p, flash.user, 19, false, w - 28).text, 15, 173, 19, secondary);
+    }
+  }
+  function magiRadarBounds(h, w) {
+    const side = Math.min(h, Math.floor(w / 2));
+    return { left: w - side, top: (h - side) / 2, side, radius: side / 2 };
+  }
+  var RADAR_SHAPES = {
+    sub: Array.from({ length: 10 }, (_, i) => {
+      const angle2 = i * TAU / 10 - Math.PI / 2, radius = i % 2 ? 3 : 7;
+      return [Math.cos(angle2) * radius, Math.sin(angle2) * radius];
+    }),
+    follow: [[0, -7], [6.2, 0], [0, 7], [-6.2, 0]],
+    viewer: [[0, -6.8], [6.7, 5.7], [-6.7, 5.7]],
+    mod: Array.from({ length: 6 }, (_, i) => {
+      const angle2 = i * TAU / 6;
+      return [Math.cos(angle2) * 6.9, Math.sin(angle2) * 6.9];
+    })
+  };
+  function radarMark(d, role, x, y, size, cheering = false) {
+    const { p, radarMarks, path, circle, label } = d;
+    if (role === "bits") {
+      label("\u2727", x, y + 4, 11, radarMarks.bits, true, "center");
+      return;
+    }
+    p.save();
+    p.translate(x, y);
+    p.scale(size / 7, size / 7);
+    path(RADAR_SHAPES[role] ?? RADAR_SHAPES.viewer, radarMarks[role] ?? radarMarks.viewer, 1, true);
+    if (cheering) {
+      p.globalAlpha *= Number(cheering);
+      const yellow = radarMarks.bits;
+      switch (role) {
+        case "sub":
+          circle(0, 0, 9.2, yellow);
+          break;
+        case "viewer":
+          circle(0, 0, 9.6, yellow);
+          break;
+        case "mod":
+          circle(0, 0, 3.4, yellow);
+          break;
+        default:
+          path([[0, -3.2], [2.8, 0], [0, 3.2], [-2.8, 0]], yellow, 1, true);
+      }
+    }
+    p.restore();
+  }
+  var dial = /* @__PURE__ */ new WeakMap();
+  function radarGrid(d, scope) {
+    const { p, grid, edge, secondary } = d, { side, radius } = scope;
+    const cached = dial.get(p);
+    const key = [side, grid, edge, secondary].join("|");
+    if (cached?.key === key) return cached.surface;
+    const surface = magiSurface(p, Math.ceil(side), Math.ceil(side));
+    if (!surface) return null;
+    const face = surface.getContext("2d"), center = radius;
+    face.strokeStyle = grid;
+    face.beginPath();
+    for (const ratio of [0.25, 0.5, 0.75, 1, 1.17, 1.37]) {
+      face.moveTo(center + radius * ratio, center);
+      face.arc(center, center, radius * ratio, 0, TAU);
+    }
+    face.moveTo(0, center);
+    face.lineTo(side, center);
+    face.moveTo(center, 0);
+    face.lineTo(center, side);
+    face.stroke();
+    face.strokeStyle = edge;
+    face.strokeRect(0.5, 0.5, side - 1, side - 1);
+    face.strokeStyle = secondary;
+    face.globalAlpha = 0.55;
+    face.beginPath();
+    for (let i = 0; i < 32; i++) {
+      const angle2 = i * TAU / 32, x = Math.cos(angle2), y = Math.sin(angle2);
+      const boundary = (radius - 1) / Math.max(Math.abs(x), Math.abs(y));
+      const length = i % 4 ? 3 : 6;
+      face.moveTo(center + x * (boundary - length), center + y * (boundary - length));
+      face.lineTo(center + x * boundary, center + y * boundary);
+    }
+    face.stroke();
+    dial.set(p, { key, surface });
+    return surface;
+  }
+  function compactRadarNumber(value) {
+    if (value < 1e3) return String(value);
+    for (const [threshold, suffix] of [[1e12, "t"], [1e9, "b"], [1e6, "m"], [1e3, "k"]]) {
+      if (value >= threshold) {
+        const units = value / threshold;
+        return (units < 10 ? Number(units.toFixed(1)) : Math.floor(units)) + suffix;
+      }
+    }
+    return "";
+  }
+  var CORNERS = [
+    ["subs", "sub", false, false],
+    ["follows", "follow", true, false],
+    ["bits", "bits", false, true],
+    ["viewers", "viewer", true, true]
+  ];
+  function radarCorners(d, data, scope) {
+    const { bg, secondary, white, rect, label, radarMarks } = d;
+    for (const [key, role, right, bottom] of CORNERS) {
+      const slots = data.stats?.[key] ?? [];
+      if (!slots.some((value) => value > 0)) continue;
+      const x = scope.left + (right ? scope.side - 88 : 4);
+      const y = scope.top + (bottom ? scope.side - 5 : 15);
+      rect(x, y - 11, 84, 13, bg);
+      radarMark(d, role, x + 6, y - 4, 4);
+      for (let i = 0; i < 3; i++) {
+        const at = x + 14 + i * 23;
+        if (i) {
+          rect(at - 1, y - 6, 1, 1, secondary);
+          rect(at - 1, y - 3, 1, 1, secondary);
+        }
+        if (slots[i] > 0) {
+          const changed = data.changed?.[key]?.[i];
+          label(compactRadarNumber(slots[i]), at + 19, y, 11, changed ? white : radarMarks[role], true, "right", 17);
+          if (changed) rect(at + 3, y + 1, 16, 1, radarMarks.bits);
+        }
+      }
+    }
+  }
+  var SPAWN_MARKS = ["\xB7", "+", "\u2727"];
+  var MORPH_MARKS = ["+", "\u22B9", "\u2727"];
+  var counterFormat = new Intl.NumberFormat("en-US");
+  var TUNNEL_SIDES = Array.from({ length: 8 }, (_, i) => {
+    const a = (i + 0.5) * TAU / 8;
+    return [Math.cos(a), Math.sin(a)];
+  });
+  function drawContact(d, data, contact, cx, cy, radius) {
+    const { p, path, label, radarMarks, white } = d;
+    const now = data.now ?? Date.now();
+    const { reduced: reduced2 } = data;
+    const role = contact.tier.toLowerCase(), color = radarMarks[role] || radarMarks.viewer;
+    const cheering = contact.cheerUntil > now, ping = contact.ping ?? 0;
+    const x = cx + contact.x * radius, y = cy + contact.y * radius;
+    const spawn = contact.spawn ?? 1, morph = contact.morph ?? 1;
+    const quiet = clamp2((contact.quietFor ?? 0) / 48e3, 0, 1);
+    const expiry = contact.expiresAt === void 0 ? 1 : clamp2((contact.expiresAt - now) / 45e3, 0, 1);
+    const clarity = reduced2 ? 1 : (1 - 0.66 * quiet) * expiry;
+    p.save();
+    if (!reduced2 && contact.trail) {
+      const gap = cheering ? 10 : 7;
+      for (const { from, to, alpha } of contact.trail) {
+        const startX = cx + from.x * radius, startY = cy + from.y * radius;
+        const dx = (to.x - from.x) * radius, dy = (to.y - from.y) * radius;
+        const length = Math.hypot(dx, dy);
+        const visible = Math.min(length, Math.hypot(x - startX, y - startY) - gap);
+        if (visible > 0) {
+          p.globalAlpha = 0.68 * alpha * clarity;
+          path([[startX, startY], [startX + dx * visible / length, startY + dy * visible / length]], white, 1.3);
+        }
+      }
+    }
+    const acknowledgement = reduced2 ? 0 : clamp2(1 - (now - (contact.acknowledgedAt ?? -Infinity)) / 1800, 0, 1);
+    p.globalAlpha = reduced2 || cheering ? 1 : clarity * (0.7 + 0.3 * Math.max(ping, acknowledgement));
+    if (!reduced2 && spawn < 1) {
+      label(SPAWN_MARKS[Math.floor(spawn * 3)], x, y + 5, 17, spawn < 0.65 ? d.white : color, true, "center");
+    } else if (!reduced2 && morph < 1) {
+      const transition = morph < 0.5 ? radarMarks[contact.oldRole?.toLowerCase()] || color : color;
+      label(MORPH_MARKS[Math.floor(morph * 3)], x, y + 4, 15, transition, true, "center");
+    } else {
+      radarMark(d, role, x, y, 6.6, cheering);
+    }
+    p.restore();
+  }
+  function magiTactical(d, data, t) {
+    const { w, h, ink, secondary, grid, white, path, circle, rect, label, p } = d;
+    const scope = magiRadarBounds(h, w);
+    const { left, top, side, radius } = scope, cx = left + radius, cy = top + radius;
+    d.clip(left, top, side, side, () => {
+      const face = radarGrid(d, scope);
+      if (face) p.drawImage(face, left, top, side, side);
+      const angle2 = t * RADAR_SPEED, dx = Math.cos(angle2), dy = Math.sin(angle2);
+      const sweep = radius / Math.max(Math.abs(dx), Math.abs(dy));
+      path([[cx, cy], [cx + dx * sweep, cy + dy * sweep]], ink, 1.4);
+      for (const contact of data.contacts) drawContact(d, data, contact, cx, cy, radius);
+      radarCorners(d, data, scope);
+      const status = [data.preview ? "DEMO" : "", data.radarStatus].filter(Boolean).join(" \xB7 ");
+      if (status) label(status, cx, cy + 16, 12, secondary, true, "center", side - 16);
+    });
+    const inset = 12, end = left - 12, rowHeight = (h - 10) / 3;
+    if (!data.events.length) label(data.eventsWaiting ? "Waiting for events" : "No recent activity", inset, 30, 16, secondary);
+    data.events.forEach((row, i) => {
+      const y = 7 + i * rowHeight, detailY = y + Math.min(62, rowHeight - 6);
+      if (i) rect(inset, y - 3, end - inset, 1, grid);
+      label(row.type, inset, y + 16, 18, secondary, true);
+      label(row.time, end, y + 16, 16, secondary, false, "right");
+      if (!i && data.rx) circle(end - 55, y + 10, 3, d.accent, true);
+      label(measure(p, row.user, 24, true, end - inset).text, inset, detailY - 19, 24, white, true, "left", end - inset);
+      label(measure(p, row.detail, 16, false, end - inset).text, inset, detailY, 16, secondary);
+    });
+  }
+
+  // web/theme-deck-entry.js
+  var el = (id) => document.getElementById(id);
+  var stage = el("stage");
+  var reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  function resize() {
+    stage.style.setProperty("--scale", Math.min(innerWidth / 1920, innerHeight / 1080));
+  }
+  resize();
+  addEventListener("resize", resize);
+  var titles = { A: ["Power & thermals", "Hybrid compute", "Memory & link", "Magnetic audio", "Tactical radar / comms"], B: ["Battery shunt", "Neural breakers", "Cartridge uplink", "Field recorder", "Survey grid / dispatch"], C: ["Life support", "Synchro logic", "Optical bus", "MiniDisc optical", "Polar reticle / kernel"] };
+  var tags = { A: ["DC BUS", "RTX-3060", "15G-POOL", "SIDE A", "CH-01"], B: ["DC/04", "AUX BUS", "PCMCIA", "MC-60", "GRID 6"], C: ["CAP-20", "PHASE", "BANK 03", "MD-74", "X11"] };
+  var colors = { A: ["#0a0d0c", "#00ff9c", "#6acada", "#ffb000", "#284237", "#daeee4"], B: ["#9fb09e", "#141812", "#344631", "#ff5500", "#819780", "#182319"] };
+  var overrides = Array(5).fill("");
+  var diagnostic = false;
+  var hotTest = false;
+  var idleTest = false;
+  var hijackUntil = 0;
+  var hijackType = "";
+  var hijackUser = "";
+  var idleSince = null;
+  var idleMix = 0;
+  var transport = new URLSearchParams(location.search).get("deck") === "tape" ? "tape" : "disc";
+  var start = performance.now();
+  var locks = /* @__PURE__ */ new Set();
+  var ring = [];
+  var ghost = Array(5).fill(0);
+  var state = { batteryPct: 84, powerWatts: -24.5, vramTemp: 68, activeGpu: "NVIDIA", amdLoad: 18, nvidiaLoad: 64, cpuLoad: 44, threads: Array(16).fill(40), ramUsed: 8.6, storagePct: 63, netPing: 24, audio: { playing: true, artist: "Seatbelts", title: "Tank!", spectrum: Array(16).fill(0.5) }, viewers: Array.from({ length: 10 }, (_, i) => ({ id: "V" + i, tier: ["MOD", "SUB", "FOLLOW", "VIEWER"][i % 4], angle: i * 137 % 360, distance: 0.24 + i % 6 * 0.12 })), events: [] };
+  var clamp3 = (n, a, b) => Math.max(a, Math.min(b, n));
+  var bounded = (v, n) => String(v ?? "").slice(0, n);
+  var types = ["SUB", "RAID", "FOLLOW", "CHEER"];
+  function eventData(e) {
+    if (!e || !types.includes(e.type)) return null;
+    const date = new Date(e.timestamp ?? Date.now());
+    return { type: e.type, user: bounded(e.user, 48), detail: bounded(e.detail, 96), timestamp: Number.isFinite(+date) ? +date : Date.now() };
+  }
+  function push(e, alert = true) {
+    const row = eventData(e);
+    if (!row) return false;
+    state.events = [...state.events.slice(-2), row];
+    if (alert && ["RAID", "SUB"].includes(row.type)) {
+      hijackType = row.type;
+      hijackUser = row.user;
+      hijackUntil = performance.now() + 3500;
+    }
+    return true;
+  }
+  window.pushTwitchEvent = (e) => push(e);
+  for (const [type, user, detail] of [["FOLLOW", "starling", "signal acquired"], ["SUB", "jetblack", "month 04"], ["RAID", "redtail", "18 aboard"]]) push({ type, user, detail }, false);
+  var bounds = { batteryPct: [0, 100], powerWatts: [-999, 999], vramTemp: [0, 150], amdLoad: [0, 100], nvidiaLoad: [0, 100], cpuLoad: [0, 100], ramUsed: [0, 15], storagePct: [0, 100], netPing: [0, 9999] };
+  function vector(a, n, max) {
+    return Array.isArray(a) && a.length === n && a.every(Number.isFinite) ? a.map((x) => clamp3(x, 0, max)) : null;
+  }
+  window.updateTelemetry = function(data) {
+    if (!data || typeof data !== "object") return false;
+    for (const [k, range] of Object.entries(bounds)) if (Number.isFinite(data[k])) {
+      state[k] = clamp3(data[k], ...range);
+      locks.add(k);
+    }
+    if (["AMD", "NVIDIA"].includes(data.activeGpu)) {
+      state.activeGpu = data.activeGpu;
+      locks.add("activeGpu");
+    }
+    const threads = vector(data.threads, 16, 100);
+    if (threads) {
+      state.threads = threads;
+      locks.add("threads");
+    }
+    if (data.audio) {
+      for (const k of ["artist", "title"]) if (typeof data.audio[k] === "string") state.audio[k] = bounded(data.audio[k], 128);
+      if (typeof data.audio.playing === "boolean") state.audio.playing = data.audio.playing;
+      const stereo = vector(data.audio.stereo, 2, 1);
+      if (stereo) state.audio.stereo = stereo;
+      const spectrum = vector(data.audio.spectrum, 16, 1);
+      if (spectrum) {
+        state.audio.spectrum = spectrum;
+        locks.add("spectrum");
+      }
+    }
+    if (Array.isArray(data.viewers)) {
+      state.viewers = data.viewers.slice(0, 96).filter((v) => v && Number.isFinite(v.angle) && Number.isFinite(v.distance)).map((v) => ({ id: bounded(v.id, 48), tier: ["MOD", "SUB", "FOLLOW"].includes(v.tier) ? v.tier : "VIEWER", angle: v.angle % 360, distance: clamp3(v.distance, 0, 1) }));
+      locks.add("viewers");
+    }
+    if (Array.isArray(data.events)) {
+      state.events = data.events.slice(-3).map(eventData).filter(Boolean);
+      locks.add("events");
+    }
+    return true;
+  };
+  var phase = 0;
+  var seq = 0;
+  function simulate(t) {
+    const wave = (x) => 0.5 + 0.5 * Math.sin(x);
+    const set = (k, v) => {
+      if (!locks.has(k)) state[k] = v;
+    };
+    set("powerWatts", -20 - 9 * wave(t * 0.17));
+    set("batteryPct", 84 - Math.floor(t / 180) % 12);
+    set("vramTemp", 62 + 14 * wave(t * 0.12));
+    set("amdLoad", 9 + 19 * wave(t * 0.48));
+    set("nvidiaLoad", 40 + 48 * wave(t * 0.26));
+    set("cpuLoad", 20 + 32 * wave(t * 0.62) + 14 * wave(t * 2));
+    set("threads", Array.from({ length: 16 }, (_, i) => 12 + 78 * wave(i * 2 + t * (0.4 + i * 0.05))));
+    set("ramUsed", 8 + 1.8 * wave(t * 0.13));
+    set("netPing", Math.round(14 + 21 * wave(t * 0.3)));
+    set("storagePct", 63 + 0.4 * wave(t * 0.08));
+    if (!locks.has("spectrum") && !reduced.matches) state.audio.spectrum = Array.from({ length: 16 }, (_, i) => 0.06 + 0.9 * wave(i * 0.7 + t * 2.3) * (0.35 + 0.65 * wave(i * 0.2 - t * 4)));
+    ring.push(state.cpuLoad);
+    if (ring.length > 70) ring.shift();
+    if (Math.floor(t / 23) > seq) {
+      seq = Math.floor(t / 23);
+      if (!locks.has("events")) push({ type: "FOLLOW", user: ["bluecrow", "moonpilot", "cassini"][seq % 3], detail: "joined channel" });
+    }
+  }
+  var modules = titles.A.map((name, i) => {
+    const box = document.createElement("article");
+    box.className = "module";
+    box.innerHTML = "<header><span></span><small></small></header><canvas></canvas>";
+    el("strip").append(box);
+    el("module").add(new Option(name, i));
+    const canvas = box.querySelector("canvas");
+    return { box, canvas, p: canvas.getContext("2d"), skin: "A" };
+  });
+  function skins() {
+    modules.forEach((m, i) => {
+      m.skin = overrides[i] || stage.dataset.theme;
+      m.box.dataset.skin = m.skin;
+      m.box.querySelector("span").textContent = titles[m.skin][i];
+      m.box.querySelector("small").textContent = tags[m.skin][i];
+      m.canvas.setAttribute("aria-label", titles[m.skin][i]);
+    });
+    el("variant").value = overrides[+el("module").value];
+  }
+  el("theme").onchange = (e) => {
+    stage.dataset.theme = e.target.value;
+    skins();
+  };
+  el("module").onchange = skins;
+  el("variant").onchange = (e) => {
+    overrides[+el("module").value] = e.target.value;
+    skins();
+  };
+  skins();
+  function pressed(id, value) {
+    el(id).setAttribute("aria-pressed", String(value));
+  }
+  function diagnostics() {
+    diagnostic = !diagnostic;
+    stage.classList.toggle("diag", diagnostic);
+    pressed("diag", diagnostic);
+  }
+  function toggleDeck() {
+    const hide = !el("tools").hidden;
+    el("tools").hidden = hide;
+    el("restore").hidden = !hide;
+    (hide ? el("restore") : el("hide")).focus({ preventScroll: true });
+    if (hide) el("restore").blur();
+  }
+  el("hide").onclick = el("restore").onclick = toggleDeck;
+  el("diag").onclick = diagnostics;
+  el("thermal").onclick = () => pressed("thermal", hotTest = !hotTest);
+  el("idle").onclick = () => pressed("idle", idleTest = !idleTest);
+  ["thermal", "idle", "diag"].forEach((id) => pressed(id, false));
+  var raid = false;
+  el("hijack").onclick = () => push({ type: (raid = !raid) ? "RAID" : "SUB", user: "DEV CONTROL", detail: "test transmission" });
+  addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key.toLowerCase() === "h") toggleDeck();
+    if (e.key.toLowerCase() === "d") diagnostics();
+  });
+  if (new URLSearchParams(location.search).has("clean")) toggleDeck();
+  function instrument(m) {
+    const { canvas, p, skin } = m, w = canvas.width, h = canvas.height, [bg, ink, secondary, accent, grid, white] = colors[skin];
+    function rect(x, y, w2, h2, color) {
+      p.fillStyle = color;
+      p.fillRect(x, y, w2, h2);
+    }
+    function path(points, color, width = 1, fill = false) {
+      if (!points.length) return;
+      p.beginPath();
+      p.moveTo(...points[0]);
+      for (const pt of points.slice(1)) p.lineTo(...pt);
+      if (fill) {
+        p.closePath();
+        p.fillStyle = color;
+        p.fill();
+      } else {
+        p.strokeStyle = color;
+        p.lineWidth = width;
+        p.stroke();
+      }
+    }
+    function circle(x, y, r, color, fill = false) {
+      p.beginPath();
+      p.arc(x, y, r, 0, Math.PI * 2);
+      if (fill) {
+        p.fillStyle = color;
+        p.fill();
+      } else {
+        p.strokeStyle = color;
+        p.lineWidth = 1;
+        p.stroke();
+      }
+    }
+    function label(str, x, y, size = 14, color = white, bold = false, align = "left") {
+      p.font = (bold ? "bold " : "") + size + "px monospace";
+      p.textAlign = align;
+      p.fillStyle = color;
+      p.fillText(str, x, y);
+    }
+    function bar(x, y, width, height, ratio, count = 16, color = ink) {
+      const step = width / count;
+      for (let i = 0; i < count; i++) rect(x + i * step, y, step - 2, height, i < count * ratio ? color : grid);
+    }
+    function hex(x, y, r, color, fill) {
+      const pts = Array.from({ length: 7 }, (_, i) => [x + Math.cos(i * Math.PI / 3) * r, y + Math.sin(i * Math.PI / 3) * r]);
+      path(pts, color, 1, fill);
+    }
+    function trace(fn, x, y, width, height, color = ink, count = 48) {
+      path(Array.from({ length: count }, (_, i) => [x + i * width / (count - 1), y + height * fn(i / (count - 1), i)]), color, 2);
+    }
+    function clip(x, y, w2, h2, draw) {
+      p.save();
+      p.beginPath();
+      p.rect(x, y, w2, h2);
+      p.clip();
+      draw();
+      p.restore();
+    }
+    rect(0, 0, w, h, bg);
+    return { p, w, h, skin, bg, ink, secondary, accent, grid, white, rect, path, circle, label, bar, hex, trace, clip };
+  }
+  function seven(d, value, x, y) {
+    const segments = [[3, 0, 14, 3], [17, 3, 3, 13], [17, 20, 3, 13], [3, 33, 14, 3], [0, 20, 3, 13], [0, 3, 3, 13], [3, 16, 14, 3]], codes = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];
+    for (const ch of String(value)) {
+      segments.forEach(([dx, dy, w, h], i) => d.rect(x + dx, y + dy, w, h, codes[Number(ch)] & 1 << i ? d.ink : d.grid));
+      x += 24;
+    }
+    return x;
+  }
+  function power(d, t, temp, hot) {
+    const { w, h, skin, ink, white, accent, secondary, grid, rect, path, label, bar, hex } = d, pct = Math.round(state.batteryPct), watts = state.powerWatts, charging = watts >= 0, flow = (charging ? "+" : "") + watts.toFixed(1) + " W";
+    label("BATTERY", 10, 21, 14, secondary, true);
+    label(charging ? "EXT-PWR" : "BATT-DRAIN", w - 10, 21, 15, ink, true, "right");
+    if (skin === "A") {
+      const end = seven(d, pct, 12, 33);
+      label("%", end, 65, 22, ink);
+      label(flow, w - 10, 64, 28, accent, true, "right");
+      for (let i = 0; i < 24; i++) {
+        let n = i - 12, on = charging ? n >= 0 && n < watts / 5 : n < 0 && n >= Math.floor(watts / 5);
+        rect(12 + i * (w - 24) / 24, 78, (w - 24) / 24 - 2, 18, on ? charging ? ink : accent : grid);
+      }
+      rect(w / 2, 74, 1, 27, white);
+      label("\u221260 W", 12, 114, 14);
+      label("+60 W", w - 12, 114, 14, white, false, "right");
+    }
+    if (skin === "B") {
+      rect(12, 33, 100, 40, ink);
+      rect(15, 36, 94, 34, d.bg);
+      rect(112, 44, 6, 17, ink);
+      bar(19, 40, 90, 26, pct / 100, 4);
+      label(pct + "%", 128, 63, 29, ink, true);
+      label(flow, 12, 109, 30, ink, true);
+      rect(w - 92, 85, 78, 23, grid);
+      rect(w - (charging ? 90 : 51), 87, 36, 19, accent);
+      label("AC / BATT", w - 14, 118, 14, ink, false, "right");
+    }
+    const base = h - 58;
+    label(hot ? "THERMAL_LIMIT" : "VRAM TEMP", 12, base, 16, hot ? "#ff294d" : secondary, true);
+    if (skin !== "B") label(Math.round(temp) + "\xB0C", w - 10, base, 26, skin === "B" ? ink : hot ? "#ff294d" : white, true, "right");
+    const fraction = clamp3((temp - 40) / 55, 0, 1);
+    if (skin === "B") {
+      const digits = temp.toFixed(1);
+      for (let i = 0; i < digits.length; i++) {
+        const x = 12 + i * 31;
+        rect(x, base + 10, 28, 37, ink);
+        const offset = i === digits.length - 1 ? temp * 10 % 1 * 26 : 0;
+        d.clip(x, base + 10, 28, 37, () => {
+          label(digits[i], x + 6, base + 38 - offset, 25, d.bg, true);
+          if (offset) label((Number(digits[i]) + 1) % 10, x + 6, base + 64 - offset, 25, d.bg, true);
+        });
+      }
+      label("THERMAL SHUNT", w - 10, base + 35, 14, ink, true, "right");
+    } else {
+      bar(12, base + 12, w - 24, 17, fraction, 24, hot ? "#ff294d" : ink);
+      for (const [i, v] of [40, 60, 80, 95].entries()) {
+        const x = 13 + (w - 26) * (v - 40) / 55;
+        rect(x, base + 32, 1, 4, secondary);
+        label(v + "\xB0", x, base + 50, 14, secondary, false, i === 3 ? "right" : i === 0 ? "left" : "center");
+      }
+    }
+    if (diagnostic && h > 290) {
+      label("COOLING RPM \xB7 SIM", 12, 150, 16);
+      const rpm = hot ? 4200 : 1800;
+      label(rpm + "", w - 12, 151, 23, ink, true, "right");
+      bar(12, 165, w - 24, 9, 0.5 + 0.35 * Math.sin(t * (hot ? 14 : 4)), 24);
+    }
+  }
+  function compute(d, t) {
+    const { w, h, skin, grid, ink, white, accent, rect, label, path, bar } = d;
+    for (let i = 0; i < 2; i++) {
+      const x = 10 + i * w / 2, width = w / 2 - 18, load = i ? state.nvidiaLoad : state.amdLoad, active = state.activeGpu === (i ? "NVIDIA" : "AMD");
+      rect(x, 10, width, 60, grid);
+      if (skin === "B") {
+        rect(x + 3, 14, 17, 48, ink);
+        rect(x + 4, active ? 17 : 43, 15, 15, accent);
+      }
+      label(i ? "RTX-3060" : "AMD / AUX", x + (skin === "B" ? 24 : 6), 29, 16, white, true);
+      label(Math.round(load) + "%", x + width - 5, 54, 25, white, true, "right");
+      label(active ? "ONLINE" : "AUX", x + (skin === "B" ? 24 : 6), 52, 13, white);
+      bar(x, 74, width, 8, load / 100, 14);
+    }
+    label("CPU " + Math.round(state.cpuLoad) + "%", 10, 109, 22, white, true);
+    label("16 THREADS", w - 10, 106, 15, d.secondary, false, "right");
+    const y = 121, bottom = h - 12;
+    if (skin === "A") {
+      const sw = w * 0.6;
+      for (let i = 0; i < 6; i++) rect(10 + i * sw / 6, y, 1, bottom - y, grid);
+      for (let j = 0; j < 4; j++) rect(10, y + j * (bottom - y) / 4, sw, 1, grid);
+      path(ring.map((v, i) => [10 + sw - (ring.length - 1 - i) * sw / 69, bottom - v / 100 * (bottom - y)]), ink, 2);
+      state.threads.forEach((v, i) => {
+        const x = sw + 26 + i % 4 * 21, yy = y + Math.floor(i / 4) * ((bottom - y) / 4);
+        rect(x, yy, 16, (bottom - y) / 4 - 3, grid);
+        d.p.globalAlpha = 0.15 + v / 100 * 0.85;
+        rect(x, yy, 16, (bottom - y) / 4 - 3, ink);
+        d.p.globalAlpha = 1;
+      });
+    } else if (skin === "B") {
+      const step = (w - 20) / 16;
+      state.threads.forEach((v, i) => {
+        for (let j = 0; j < 10; j++) rect(10 + i * step, bottom - (j + 1) * (bottom - y) / 10, step - 4, (bottom - y) / 10 - 2, j < v / 10 ? ink : grid);
+      });
+    }
+  }
+  function memory(d, t) {
+    const { w, h, skin, white, ink, secondary, grid, accent, rect, label, bar, path } = d, ram = state.ramUsed / 15, store = state.storagePct / 100, ping = Math.round(state.netPing);
+    if (skin === "A") {
+      label("RAM POOL", 10, 22, 15, secondary, true);
+      label(state.ramUsed.toFixed(1) + " / 15.0 GB", 10, 53, 29, white, true);
+      rect(11, 62, w - 22, 20, grid);
+      rect(12, 63, (w - 24) * ram, 18, ink);
+      for (let i = 0; i < 4; i++) {
+        let x = 12 + (w - 24) * i / 3;
+        rect(x, 60, 2, 25, secondary);
+        label(i * 5 + "G", x, 100, 13, white, false, i === 3 ? "right" : "left");
+      }
+      label("DSK-01", 11, 128, 17);
+      label(Math.round(store * 100) + "%", w - 10, 128, 23, white, true, "right");
+      bar(12, 136, w - 24, 8, store, 28, accent);
+    } else {
+      for (let i = 0; i < 2; i++) {
+        const x = 12 + i * w / 2, width = w / 2 - 22, f = i ? store : ram;
+        label(i ? "STORAGE" : "RAM / 15G", x, 24, 17, white, true);
+        if (skin === "B") {
+          rect(x, 36, width, 74, ink);
+          rect(x + 4, 40, width - 8, 62, d.bg);
+          bar(x + 9, 50, width - 18, 28, f, 7);
+          rect(x + width - 30, 88, 21, 7, accent);
+        }
+        label(i ? Math.round(f * 100) + "%" : state.ramUsed.toFixed(1) + " GB", x, 138, 25, white, true);
+      }
+    }
+    rect(10, 150, w - 20, 1, grid);
+    label("PC", 12, h - 12, 14, secondary, true);
+    label("TWITCH", w - 12, h - 12, 14, secondary, true, "right");
+    label(String(ping).padStart(3, "0") + " ms", w / 2, h - 24, 26, white, true, "center");
+    for (let i = 0; i < 5; i++) {
+      const color = ping >= 100 ? skin === "B" ? accent : "#ffb000" : i === Math.floor(t * 5) % 5 ? ink : grid;
+      const x = w / 2 - 48 + i * 22;
+      if (skin === "A") d.circle(x + 4, h - 11, 4, color, true);
+      else rect(x, h - 14, 10, 7, color);
+    }
+  }
+  function reel(d, x, y, r, t) {
+    d.circle(x, y, r, d.grid, true);
+    d.circle(x, y, r, d.secondary);
+    d.circle(x, y, r * 0.74, d.bg, true);
+    for (let i = 0; i < 8; i++) {
+      const a = t + i * Math.PI / 4;
+      d.path([[x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.4], [x + Math.cos(a) * r * 0.68, y + Math.sin(a) * r * 0.68]], d.white, 4);
+    }
+    d.circle(x, y, r * 0.22, d.ink, true);
+  }
+  function audioDeck(d, t, playing, now) {
+    const { w, h, skin, ink, secondary, white, accent, grid, bg, rect, label, bar, path, circle, p } = d, bands = state.audio.spectrum;
+    const text = [state.audio.artist, state.audio.title].filter(Boolean).join(" \u2014 ") || "NO TRACK";
+    label(skin === "B" ? "VOICE MEMO" : "CASSETTE TRANSPORT", 12, 22, 15, secondary, true);
+    label(playing ? "\u25B6 PLAY" : "\u2161 IDLE", w - 12, 22, 15, ink, true, "right");
+    p.font = "bold 22px monospace";
+    const overflow = Math.max(0, p.measureText(text).width - (w - 24));
+    d.clip(12, 28, w - 24, 28, () => {
+      const offset = overflow && !reduced.matches ? clamp3(phase * 20 % (overflow + 80) - 40, 0, overflow) : 0;
+      label(text, 12 - offset, 51, 22, white, true);
+    });
+    if (skin === "A") {
+      const y = 100;
+      path([[16, 65], [w - 16, 65], [w - 16, 126], [w - 26, 136], [26, 136], [16, 126], [16, 65]], secondary, 2);
+      rect(20, 68, w - 40, 61, "#18241f");
+      path([[78, 79], [w - 80, 79], [w - 80, 122], [78, 122], [78, 79]], "#9d774d", 2);
+      reel(d, 78, y, 29, phase);
+      reel(d, w - 80, y, 29, phase);
+      label("SIDE  A", w / 2, 107, 20, secondary, true, "center");
+      label(state.audio.stereo ? "STEREO VU" : "STEREO VU \xB7 SIM", 12, 156, 14, secondary);
+      for (let ch = 0; ch < 2; ch++) {
+        const level = state.audio.stereo?.[ch] ?? bands.reduce((sum, v, i) => sum + (i % 2 === ch ? v : 0), 0) / 8;
+        label(ch ? "R" : "L", 12, 177 + ch * 21, 16);
+        bar(35, 164 + ch * 21, w - 48, 14, playing ? level : 0, 22, ch ? secondary : ink);
+      }
+    } else if (skin === "B") {
+      rect(13, 65, 110, 131, grid);
+      rect(18, 70, 100, 121, bg);
+      reel(d, 68, 98, 24, phase);
+      reel(d, 68, 159, 24, phase);
+      path([[42, 98], [42, 159], [94, 159], [94, 98]], secondary);
+      label("5 BAND EQ", 140, 87, 19, ink, true);
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 8; j++) {
+        const on = playing && bands[i * 3] * 8 > j;
+        rect(141 + i * 43, 180 - j * 10, 32, 8, on ? ink : ghost[i] * 8 > j ? secondary : grid);
+      }
+    }
+    if (idleMix > 0) {
+      p.save();
+      p.globalAlpha = idleMix;
+      const top = 59;
+      rect(0, top, w, h - top, bg);
+      for (let i = -4; i <= 4; i++) path([[w / 2 + i * 13, 119], [w / 2 + i * 66, h]], grid);
+      for (let i = 0; i < 5; i++) {
+        let y = 121 + ((i + t * 0.25) % 5) ** 2 * 4;
+        rect(0, y, w, 1, grid);
+      }
+      label("LOW POWER  /  UPTIME", 12, 89, 16, secondary, true);
+      label(new Date(Math.floor((now - start) / 1e3) * 1e3).toISOString().slice(11, 19), 12, 128, 32, white, true);
+      label((/* @__PURE__ */ new Date()).toLocaleTimeString("en-GB"), w - 12, h - 12, 21, ink, true, "right");
+      p.restore();
+    }
+    if (now < hijackUntil) {
+      rect(0, 0, w, h, bg);
+      for (let i = 0; i < 8; i++) {
+        const y = 12 + i * 26;
+        rect((i * 37 + Math.floor(t * 12) * 17) % w, y, 32 + i * 3, 2, grid);
+      }
+      rect(10, 31, w - 20, 4, accent);
+      label("INCOMING TRANSMISSION", 14, 79, 23, white, true);
+      label("// " + hijackType, 14, 136, 42, ink, true);
+      label(hijackUser, 15, 173, 19, secondary);
+    }
+  }
+  function fitLine(text, width, size) {
+    const chars = Array.from(text), limit = Math.max(1, Math.floor(width / (size * 0.61)));
+    return chars.length <= limit ? text : chars.slice(0, limit - 1).join("") + "\u2026";
+  }
+  function tactical(d, t, now) {
+    const { w, h, skin, ink, secondary, grid, white, path, circle, rect, label, clip } = d;
+    const cx = 100, cy = h / 2, r = 83, square = skin === "B";
+    if (square) {
+      clip(cx - r, cy - r, r * 2, r * 2, () => {
+        for (let n = 0; n < 5; n++) d.trace((f) => 0.12 * Math.sin(f * 7 + n * 0.45) + 0.08 * Math.sin(f * 12), cx - r, cy - r + 24 + n * 30, r * 2, 55, grid, 26);
+      });
+      for (let i = 0; i <= 6; i++) {
+        const q = i * r / 3;
+        rect(cx - r + q, cy - r, 1, r * 2, grid);
+        rect(cx - r, cy - r + q, r * 2, 1, grid);
+        if (i < 6) {
+          label("ABCDEF"[i], cx - r + 8 + q, cy - r - 3, 12, ink);
+          label(i + 1, cx - r - 12, cy - r + 18 + q, 12, ink);
+        }
+      }
+    } else {
+      for (let i = 1; i <= 4; i++) circle(cx, cy, r * i / 4, grid);
+      for (let i = 0; i < 36; i++) {
+        let a2 = i * Math.PI / 18;
+        path([[cx + Math.cos(a2) * (r - 4), cy + Math.sin(a2) * (r - 4)], [cx + Math.cos(a2) * r, cy + Math.sin(a2) * r]], secondary);
+      }
+      rect(cx - r, cy, 2 * r, 1, grid);
+      rect(cx, cy - r, 1, 2 * r, grid);
+      const a = t * 0.8;
+      path([[cx, cy], [cx + Math.cos(a) * r, cy + Math.sin(a) * r]], ink, 2);
+    }
+    for (const [i, v] of state.viewers.entries()) {
+      let a = v.angle * Math.PI / 180 + (locks.has("viewers") ? 0 : 0.07 * Math.sin(t * 0.35 + i)), x2 = cx + Math.cos(a) * v.distance * r, y = cy + Math.sin(a) * v.distance * r;
+      if (v.tier === "MOD") path([[x2, y - 5], [x2 + 5, y], [x2, y + 5], [x2 - 5, y], [x2, y - 5]], secondary, 2);
+      else if (v.tier === "SUB") {
+        circle(x2, y, 3, ink, true);
+        label("[ ]", x2, y + 4, 13, ink, true, "center");
+      } else circle(x2, y, v.tier === "FOLLOW" ? 3 + Math.sin(t * 3 + i) : 2, ink, true);
+    }
+    const x = 198, width = w - x - 8, recent = now - rxTime < 1200;
+    if (square) {
+      rect(x, 7, width, h - 19, "#e2dfc6");
+      for (let i = 0; i < width; i += 12) path([[x + i, h - 12], [x + i + 6, h - 6], [x + i + 12, h - 12]], "#e2dfc6", 1, true);
+    }
+    const tx = x + 8, front = square ? "#202621" : white;
+    label(square ? "FIELD DISPATCH" : "COMMS // CH-01", tx, 31, 17, front, true);
+    circle(w - 21, 25, 5, recent && (reduced.matches || Math.sin(t * 18) > 0) ? "#ff294d" : grid, true);
+    clip(tx, 38, width - 16, h - 47, () => {
+      const slide = square && !reduced.matches ? Math.max(0, 1 - (now - rxTime) / 350) * 33 : 0;
+      state.events.forEach((row, i) => {
+        const y = 57 + i * 47 + slide;
+        label(row.type + "  " + new Date(row.timestamp).toLocaleTimeString("en-GB"), tx, y, 15, square ? front : secondary, true);
+        label(fitLine(row.user + (row.detail ? " \xB7 " + row.detail : ""), width - 18, 18), tx, y + 21, 18, front, true);
+      });
+    });
+  }
+  function paintMagi(m, index, motion, playing, now, temp, hot) {
+    const { width, height } = m.canvas;
+    if (m.magi?.w !== width || m.magi?.h !== height) m.magi = magiInstrument(m.p, width, height);
+    const d = m.magi;
+    d.background();
+    switch (index) {
+      case 0:
+        magiPower(d, {
+          batteryPct: state.batteryPct,
+          powerWatts: state.powerWatts,
+          powerState: state.powerWatts >= 0 ? "EXT-PWR" : "BATT-DRAIN"
+        });
+        break;
+      case 1:
+        magiCompute(d, {
+          cpuLoad: state.cpuLoad,
+          threads: state.threads,
+          gpuTemp: temp,
+          cpuTemp: 46 + state.cpuLoad * 0.44,
+          hot,
+          gpus: [
+            { name: "AMD", load: state.amdLoad },
+            { name: "RTX-3060", load: state.nvidiaLoad }
+          ]
+        }, motion);
+        break;
+      case 2:
+        magiMemory(d, { ramUsed: state.ramUsed, ramTotal: 15, storagePct: state.storagePct, netPing: state.netPing }, motion);
+        break;
+      case 3:
+        magiAudio(d, {
+          ...state.audio,
+          transport,
+          playing,
+          phase,
+          trackTime: phase / 2.2,
+          idleMix,
+          reduced: reduced.matches,
+          uptime: new Date(Math.floor((now - start) / 1e3) * 1e3).toISOString().slice(11, 19),
+          clock: (/* @__PURE__ */ new Date()).toLocaleTimeString("en-GB"),
+          flash: now < hijackUntil ? { type: hijackType, user: hijackUser } : null
+        }, motion);
+        break;
+      case 4: {
+        if (!m.radar) {
+          m.radar = createRadarMotion();
+          m.radarStart = Date.now();
+        }
+        const wall = Date.now(), centered = state.viewers.slice(0, 24).map((v, i) => {
+          const angle2 = v.angle * Math.PI / 180;
+          const distance = clamp3(v.distance, 0.2, 0.8);
+          return {
+            key: v.id || i,
+            tier: v.tier,
+            x: Math.cos(angle2) * distance,
+            y: Math.sin(angle2) * distance,
+            acquiredAt: m.radarStart,
+            lastSeen: wall
+          };
+        });
+        m.radar.update(centered, motion, wall, reduced.matches);
+        magiTactical(d, {
+          reduced: reduced.matches,
+          now: wall,
+          contacts: m.radar.sample(motion, wall, reduced.matches),
+          stats: { subs: [1, 2, 9], follows: [0, 4, 312], bits: [500, 1500, 2450], viewers: [12, 18, 23] },
+          events: state.events.map((row) => ({ ...row, time: new Date(row.timestamp).toLocaleTimeString("en-GB") }))
+        }, motion);
+        break;
+      }
+    }
+  }
+  var rxTime = -Infinity;
+  var lastEvent = null;
+  var lastPaint = 0;
+  var lastSample = -Infinity;
+  var job = 0;
+  var obsVisible = true;
+  var obsActive = true;
+  function frame(now) {
+    job = 0;
+    if (document.hidden || !obsVisible || !obsActive) return;
+    const dt = Math.min(0.12, (now - lastPaint) / 1e3);
+    lastPaint = now;
+    const t = (now - start) / 1e3;
+    if (now - lastSample >= 220) {
+      simulate(t);
+      lastSample = now;
+    }
+    const playing = state.audio.playing && !idleTest;
+    if (playing) idleSince = null;
+    else idleSince ??= now;
+    const sleep = idleTest || idleSince !== null && now - idleSince >= 1e4;
+    idleMix = reduced.matches ? Number(sleep) : clamp3(idleMix + (sleep ? 1 : -1) * dt * 3, 0, 1);
+    const motion = reduced.matches ? 0 : t;
+    if (playing && !reduced.matches) phase += dt * 2.2;
+    for (let i = 0; i < 5; i++) ghost[i] = Math.max(playing ? state.audio.spectrum[i * 3] : 0, ghost[i] - dt * 0.65);
+    if (lastEvent !== state.events.at(-1)) {
+      lastEvent = state.events.at(-1);
+      rxTime = now;
+    }
+    const temp = hotTest ? 88 : state.vramTemp, hot = temp >= 85 || state.nvidiaLoad >= 95;
+    modules[0].box.classList.toggle("hot", hot && modules[0].skin !== "C");
+    modules[1].box.classList.toggle("hot", hot && modules[1].skin === "C");
+    modules.forEach((m, i) => {
+      const width = m.canvas.clientWidth, height = m.canvas.clientHeight;
+      if (m.canvas.width !== width || m.canvas.height !== height) {
+        m.canvas.width = width;
+        m.canvas.height = height;
+      }
+      if (m.skin === "C") {
+        paintMagi(m, i, motion, playing, now, temp, hot);
+        return;
+      }
+      const d = instrument(m);
+      switch (i) {
+        case 0:
+          power(d, motion, temp, hot);
+          break;
+        case 1:
+          compute(d, motion);
+          break;
+        case 2:
+          memory(d, motion);
+          break;
+        case 3:
+          audioDeck(d, motion, playing, now);
+          break;
+        case 4:
+          tactical(d, motion, now);
+      }
+    });
+    job = setTimeout(() => {
+      job = 0;
+      schedule();
+    }, reduced.matches ? 230 : 40);
+  }
+  var raf = 0;
+  function schedule() {
+    if (!raf && !job && !document.hidden && obsVisible && obsActive) raf = requestAnimationFrame((now) => {
+      raf = 0;
+      frame(now);
+    });
+  }
+  function visibility() {
+    clearTimeout(job);
+    cancelAnimationFrame(raf);
+    raf = job = 0;
+    schedule();
+  }
+  document.addEventListener("visibilitychange", visibility);
+  addEventListener("obsSourceVisibleChanged", (e) => {
+    obsVisible = e.detail?.visible !== false;
+    visibility();
+  });
+  addEventListener("obsSourceActiveChanged", (e) => {
+    obsActive = e.detail?.active !== false;
+    visibility();
+  });
+  reduced.addEventListener("change", visibility);
+  schedule();
+})();
+</script>
+</body></html>

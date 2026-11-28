@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "ascii.rest": "0.4.0",
+    "esbuild": "0.28.2"
+  },
+  "scripts": {
+    "test": "node --test --test-isolation=none tests/*.test.mjs",
+    "check:bundles": "node scripts/check-panel-bundles.mjs",
+    "build:panel": "esbuild web/ascii-panel-entry.js --bundle --format=iife --global-name=OverlayPanel --outfile=web/ascii-panel.js && esbuild web/ascii-art-worker-entry.js --bundle --format=iife --outfile=web/ascii-art-worker.js && node scripts/build-console-demo.mjs"
+  }
+}

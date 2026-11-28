@@ -1,0 +1,957 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lagrang3 — standalone console demo</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"JetBrains Mono","Courier New",monospace;font-variant-numeric:tabular-nums}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--scale,1));transform-origin:center}
+canvas{position:absolute;left:33px;top:846px;width:1854px;height:206px}
+#demo{position:absolute;left:33px;top:817px;color:#ffb000;background:#0a0d0c;border:1px solid #50575a;padding:4px 8px;font-size:11px;letter-spacing:1px}
+</style><div id="stage"><div id="demo">DEMO // SIMULATED TELEMETRY + FICTIONAL ACTIVITY</div><canvas aria-label="Lagrang3 demonstration console"></canvas></div>
+<script>(() => {
+  // web/ally-radar.js
+  var MAX_RADAR_DOTS = 65536;
+  function radarPoints(count, seed = 0) {
+    if (!Number.isSafeInteger(count) || count < 0) return [];
+    const points = [];
+    for (let i = 0; i < Math.min(count, MAX_RADAR_DOTS); i++) {
+      let hash = (Math.imul(i + 1, 2654435761) ^ seed >>> 0) >>> 0;
+      hash ^= hash >>> 16;
+      hash = Math.imul(hash, 2246822507) >>> 0;
+      const radius = Math.sqrt((hash >>> 0) / 4294967296) * 0.84, angle = i * 2.399963229728653 + seed % 997 / 997 * Math.PI * 2;
+      points.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    return points;
+  }
+  function travelTime(stream = {}, now = Date.now()) {
+    if (stream.status !== "ok" || !stream.live) return "\u2014";
+    const start = Date.parse(stream.started_at);
+    if (!Number.isFinite(start)) return "\u2014";
+    const seconds = Math.max(0, Math.floor((now - start) / 1e3));
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+
+  // web/artwork/telemetry-model.js
+  function telemetryModel(seed = 0) {
+    const model = { state: { readings: [], status: "warming" }, history: [], gpuHistory: [[], []], points: [], angle: seed % 360 * Math.PI / 180 };
+    let stamp, radarCount = null;
+    model.update = (data2) => {
+      model.state = data2;
+      const count = data2.stream?.radar?.status === "ok" ? data2.stream.radar.count : null;
+      if (count !== radarCount) {
+        radarCount = count;
+        model.points = radarPoints(count, seed);
+      }
+      if (data2.sampled_at === stamp) return;
+      stamp = data2.sampled_at;
+      const s = data2.storage;
+      model.history.push(Number.isFinite(s?.read_bps) && Number.isFinite(s?.write_bps) ? s.read_bps + s.write_bps : null);
+      if (model.history.length > 48) model.history.shift();
+      const devices = data2.readings?.find((r) => r?.key === "gpu")?.devices || [];
+      for (let i = 0; i < 2; i++) {
+        const gpu = devices.find((d) => d.key === (i ? "gpu-nvidia" : "gpu-amd"));
+        model.gpuHistory[i].push(gpu?.status === "ok" && Number.isFinite(gpu.value) ? gpu.value : null);
+        if (model.gpuHistory[i].length > 48) model.gpuHistory[i].shift();
+      }
+      if (!data2.reduced) model.angle = (model.angle + 0.12) % (Math.PI * 2);
+    };
+    return model;
+  }
+
+  // web/artwork/console-graphics.js
+  var CONSOLE_COLORS = Object.freeze({ shell: "#1e2022", edge: "#50575a", lip: "#303638", shadow: "#101213", glass: "#0a0d0c", green: "#00ff9c", cyan: "#67e7ed", amber: "#ffb000", red: "#ff2a2a", muted: "#8e969a", white: "#d5dbd6", dim: "#193b30" });
+  var CONSOLE_MODULES = Object.freeze([[0, 270, "01 / POWER + THERMALS"], [278, 390, "02 / HYBRID COMPUTE"], [676, 255, "03 / MEMORY + LINK"], [939, 350, "04 / MAGNETIC AUDIO"], [1297, 557, "Lagrang3 / COMMS // CH-01"]]);
+  var FONT = '"JetBrains Mono", "Courier New", monospace';
+  var segmenter = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+  var graphemes = (value) => Array.from(segmenter.segment(String(value ?? "")), (s) => s.segment);
+  var clean = (value, limit = 384) => graphemes(String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/gu, " ").trim()).slice(0, limit).join("");
+  function text(p, value, x, y, size = 11, color = CONSOLE_COLORS.muted, align = "left", bold = false) {
+    p.font = `${bold ? 700 : 400} ${size}px ${FONT}`;
+    p.textAlign = align;
+    p.fillStyle = color;
+    p.fillText(String(value), x, y);
+  }
+  function fit(p, value, width, size = 11) {
+    p.font = `400 ${size}px ${FONT}`;
+    const chars = graphemes(value);
+    if (p.measureText(value).width <= width) return value;
+    let low = 0, high = chars.length;
+    while (low < high) {
+      const n = Math.ceil((low + high) / 2);
+      if (p.measureText(chars.slice(0, n).join("") + "\u2026").width <= width) low = n;
+      else high = n - 1;
+    }
+    return chars.slice(0, low).join("") + "\u2026";
+  }
+  function line(p, x, y, ex, ey, color = CONSOLE_COLORS.edge, width = 1) {
+    p.strokeStyle = color;
+    p.lineWidth = width;
+    p.beginPath();
+    p.moveTo(x, y);
+    p.lineTo(ex, ey);
+    p.stroke();
+  }
+  function screw(p, x, y) {
+    p.fillStyle = CONSOLE_COLORS.shadow;
+    p.beginPath();
+    p.arc(x, y, 3, 0, Math.PI * 2);
+    p.fill();
+    p.strokeStyle = CONSOLE_COLORS.edge;
+    p.lineWidth = 1;
+    p.stroke();
+    line(p, x - 1.5, y + 1, x + 1.5, y - 1, CONSOLE_COLORS.muted);
+  }
+  function screen(p, x, y, w, h) {
+    p.fillStyle = "#090b0b";
+    p.fillRect(x - 2, y - 2, w + 4, h + 4);
+    p.fillStyle = CONSOLE_COLORS.glass;
+    p.fillRect(x, y, w, h);
+    line(p, x - 1, y - 1, x + w + 1, y - 1, "#060707", 2);
+    line(p, x - 1, y - 1, x - 1, y + h, "#060707", 2);
+    line(p, x, y + h + 1, x + w + 1, y + h + 1, CONSOLE_COLORS.edge);
+    line(p, x + w + 1, y, x + w + 1, y + h, CONSOLE_COLORS.edge);
+  }
+  function segments(p, x, y, w, h, fraction, { count = 20, color = CONSOLE_COLORS.green, dim = CONSOLE_COLORS.dim } = {}) {
+    const pitch = w / count;
+    for (let i = 0; i < count; i++) {
+      p.fillStyle = Number.isFinite(fraction) && fraction * count > i ? color : dim;
+      p.fillRect(x + i * pitch, y, Math.max(1, pitch - 2), h);
+    }
+  }
+  var DIGITS = { 0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g" };
+  function digits(p, value, x, y, height = 30, color = CONSOLE_COLORS.green) {
+    const w = height * 0.53, pitch = w + 5;
+    p.lineWidth = Math.max(2, height * 0.085);
+    p.lineCap = "square";
+    const shape = { a: [3, 0, w - 3, 0], b: [w, 3, w, height / 2 - 3], c: [w, height / 2 + 3, w, height - 3], d: [3, height, w - 3, height], e: [0, height / 2 + 3, 0, height - 3], f: [0, 3, 0, height / 2 - 3], g: [3, height / 2, w - 3, height / 2] };
+    for (const [index, ch] of Array.from(String(value)).entries()) for (const [name, v] of Object.entries(shape)) {
+      p.strokeStyle = (DIGITS[ch] || "").includes(name) ? color : "#13261e";
+      p.beginPath();
+      p.moveTo(x + index * pitch + v[0], y + v[1]);
+      p.lineTo(x + index * pitch + v[2], y + v[3]);
+      p.stroke();
+    }
+    p.lineCap = "butt";
+    return String(value).length * pitch;
+  }
+  function lamp(p, x, y, color, on = true) {
+    p.fillStyle = "#090b0b";
+    p.beginPath();
+    p.arc(x, y, 4.5, 0, Math.PI * 2);
+    p.fill();
+    p.fillStyle = on ? color : "#303634";
+    p.beginPath();
+    p.arc(x, y, 2.7, 0, Math.PI * 2);
+    p.fill();
+    if (on) {
+      p.globalAlpha = 0.2;
+      p.beginPath();
+      p.arc(x, y, 5.5, 0, Math.PI * 2);
+      p.fill();
+      p.globalAlpha = 1;
+    }
+  }
+
+  // web/artwork/console-model.js
+  var clamp = (n) => Math.max(0, Math.min(1, n));
+  var valid = (r) => r?.status === "ok" && Number.isFinite(r.value);
+  function batteryFlow(power) {
+    if (!valid(power)) return null;
+    const state = power.detail?.toLowerCase();
+    return state === "discharging" ? -Math.abs(power.value) : state === "charging" ? Math.abs(power.value) : power.value === 0 ? 0 : null;
+  }
+  function consoleModel(seed = 0) {
+    const shared = telemetryModel(seed), cpuHistory = [], audio = new Float32Array(48), smooth = new Float32Array(24);
+    const model = {
+      shared,
+      cpuHistory,
+      audio,
+      smooth,
+      audienceBins: [],
+      track: { status: "unavailable", artist: "", title: "" },
+      dirty: true,
+      clock: 0,
+      phase: 0,
+      trackTime: 0,
+      cpuAt: 0,
+      audioAt: -Infinity,
+      rxAt: -Infinity,
+      probeAt: -Infinity
+    };
+    let cpuStamp, rowsKey, probeSequence, previousPoints, pendingCpu = false, pendingAudio = false, pendingRx = false, pendingProbe = false, previous = 0;
+    model.update = (data2) => {
+      shared.update(data2);
+      model.dirty = true;
+      if (previousPoints !== shared.points) {
+        previousPoints = shared.points;
+        model.audienceBins = Array.from({ length: 120 }, () => []);
+        for (const [px, py] of shared.points) {
+          const a = (Math.atan2(py, px) + Math.PI * 2) % (Math.PI * 2);
+          model.audienceBins[Math.floor(a / (Math.PI * 2) * 120)].push([Math.round(1400 + px * 83), Math.round(103 + py * 83), a]);
+        }
+      }
+      if (Number.isFinite(data2.sampled_at) && data2.sampled_at !== cpuStamp) {
+        cpuStamp = data2.sampled_at;
+        const cpu = data2.readings?.find((r) => r.key === "cpu");
+        cpuHistory.push(valid(cpu) && data2.status === "ok" ? cpu.value : null);
+        if (cpuHistory.length > 48) cpuHistory.shift();
+        pendingCpu = true;
+      }
+      const rows = JSON.stringify(data2.activity?.rows || []);
+      if (data2.activity?.received === true && rowsKey !== rows && data2.activity?.rows?.length) pendingRx = true;
+      rowsKey = rows;
+      const sequence = data2.network?.probe?.sequence;
+      if (Number.isSafeInteger(sequence) && sequence >= 0) {
+        if (probeSequence !== void 0 && sequence > probeSequence) pendingProbe = true;
+        probeSequence = sequence;
+      }
+      if (data2.deck) model.media(data2.deck);
+    };
+    model.media = (data2) => {
+      if (data2.track) {
+        const raw = data2.track, next = { status: ["playing", "paused", "stopped"].includes(raw.status) ? raw.status : "unavailable", artist: clean(raw.artist, 128), title: clean(raw.title, 256) };
+        if (next.artist !== model.track.artist || next.title !== model.track.title) model.trackTime = 0;
+        model.track = next;
+      }
+      if (Array.isArray(data2.bands) && data2.bands.length === 48) {
+        for (let i = 0; i < 48; i++) audio[i] = Number.isFinite(data2.bands[i]) ? clamp(data2.bands[i]) : 0;
+        pendingAudio = true;
+      }
+    };
+    model.tick = (time) => {
+      const dt = Math.max(0, Math.min(0.1, time - previous));
+      previous = time;
+      model.clock = time;
+      if (pendingCpu) {
+        model.cpuAt = time;
+        pendingCpu = false;
+      }
+      if (pendingAudio) {
+        model.audioAt = time;
+        pendingAudio = false;
+      }
+      if (pendingRx) {
+        model.rxAt = time;
+        pendingRx = false;
+      }
+      if (pendingProbe) {
+        model.probeAt = time;
+        pendingProbe = false;
+      }
+      if (!shared.state.reduced && model.track.status === "playing") {
+        model.phase = (model.phase + dt * 1.7) % (Math.PI * 2);
+        model.trackTime += dt;
+      }
+      for (let i = 0; i < 24; i++) {
+        const target = !shared.state.reduced && time - model.audioAt < 1.5 ? (audio[i * 2] + audio[i * 2 + 1]) / 2 : 0;
+        smooth[i] += (target - smooth[i]) * (1 - Math.exp(-dt * (target > smooth[i] ? 32 : 9)));
+      }
+    };
+    return model;
+  }
+
+  // web/artwork/console-plate.js
+  var TAU = Math.PI * 2;
+  function paintConsolePlate(p, c = CONSOLE_COLORS) {
+    p.fillStyle = "#080a09";
+    p.fillRect(0, 0, 1854, 206);
+    for (const [x, w, label] of CONSOLE_MODULES) {
+      p.fillStyle = c.shadow;
+      p.fillRect(x, 1, w, 204);
+      p.fillStyle = c.shell;
+      p.fillRect(x + 3, 4, w - 6, 198);
+      for (let i = 0; i < 3; i++) {
+        line(p, x + i, 2 + i, x + w - i - 1, 2 + i, i === 0 ? c.edge : c.lip);
+        line(p, x + i, 2 + i, x + i, 203 - i, c.edge);
+        line(p, x + i, 203 - i, x + w - i, 203 - i, c.shadow);
+        line(p, x + w - i - 1, 3 + i, x + w - i - 1, 203 - i, c.shadow);
+      }
+      p.fillStyle = "#25292a";
+      p.fillRect(x + 4, 5, w - 8, 22);
+      line(p, x + 5, 28, x + w - 5, 28, "#0e1010");
+      if (x < 1297) text(p, label, x + 14, 20, 11, c.muted, "left", true);
+      else text(p, label, 1515, 20, 11, c.muted, "left", true);
+      for (const y of [8, 197]) {
+        screw(p, x + 7, y);
+        screw(p, x + w - 8, y);
+      }
+    }
+    screen(p, 15, 51, 104, 43);
+    screen(p, 130, 51, 122, 43);
+    screen(p, 17, 107, 236, 20);
+    text(p, "BATTERY CAP", 17, 103, 8);
+    text(p, "\u221260", 17, 139, 8);
+    text(p, "0", 135, 139, 8, c.muted, "center");
+    text(p, "+60 W", 253, 139, 8, c.muted, "right");
+    line(p, 135, 105, 135, 130, c.muted);
+    text(p, "GPU TEMP", 17, 154, 10);
+    screen(p, 17, 162, 178, 15);
+    for (const degrees of [40, 60, 80, 95]) {
+      const x = 18 + (degrees - 40) / 55 * 175;
+      line(p, x, 179, x, 183, c.muted);
+      text(p, `${degrees}\xB0`, x, 193, 8, c.muted, degrees === 40 ? "left" : degrees === 95 ? "right" : "center");
+    }
+    for (const x of [292, 477]) {
+      p.fillStyle = c.lip;
+      p.fillRect(x - 1, 33, 177, 64);
+      line(p, x, 33, x + 175, 33, c.edge, 2);
+      line(p, x + 175, 33, x + 175, 97, c.shadow, 2);
+      screen(p, x + 7, 65, 159, 13);
+      p.fillStyle = "#111515";
+      p.fillRect(x + 2, 39, 2, 18);
+    }
+    screen(p, 292, 109, 237, 69);
+    for (let x = 300; x < 527; x += 23) line(p, x, 114, x, 175, "#153027");
+    for (let y = 120; y < 178; y += 12) line(p, 296, y, 526, y, "#153027");
+    screen(p, 542, 125, 110, 53);
+    text(p, "THREAD MATRIX", 543, 119, 9);
+    text(p, "RAM", 690, 41, 9);
+    screen(p, 690, 48, 226, 16);
+    for (let i = 0; i <= 15; i++) line(p, 691 + i * 14.8, 48, 691 + i * 14.8, 48 + (i % 5 === 0 ? 7 : 3), "#52615b");
+    p.fillStyle = "#292e2d";
+    p.fillRect(687, 87, 233, 57);
+    line(p, 687, 87, 920, 87, c.edge);
+    line(p, 920, 88, 920, 144, c.shadow, 2);
+    screen(p, 692, 106, 220, 9);
+    screw(p, 691, 92);
+    screw(p, 916, 138);
+    line(p, 689, 149, 918, 149, "#464d4b");
+    text(p, "TCP RTT", 690, 161, 9);
+    text(p, "ms", 772, 188, 10);
+    screen(p, 952, 33, 324, 25);
+    text(p, "EJECT", 1267, 51, 9, c.muted, "right", true);
+    p.fillStyle = c.shadow;
+    p.fillRect(950, 62, 328, 90);
+    p.strokeStyle = c.edge;
+    p.lineWidth = 2;
+    p.strokeRect(953, 64, 322, 85);
+    p.fillStyle = "#111819";
+    p.fillRect(958, 69, 312, 75);
+    line(p, 959, 69, 1269, 69, c.lip, 2);
+    line(p, 959, 144, 1269, 144, c.shadow, 2);
+    text(p, "LAGRANG3  /  MAGNETIC AUDIO", 1114, 81, 10, c.muted, "center", true);
+    screen(p, 1071, 91, 86, 30);
+    text(p, "SIDE A", 1114, 135, 10, c.muted, "center", true);
+    for (const x of [971, 1257]) screw(p, x, 134);
+    screen(p, 952, 157, 324, 37);
+    text(p, "SIGNAL", 960, 169, 9, c.muted);
+    p.fillStyle = c.shadow;
+    p.beginPath();
+    p.arc(1400, 103, 101, 0, TAU);
+    p.fill();
+    p.fillStyle = c.glass;
+    p.beginPath();
+    p.arc(1400, 103, 97, 0, TAU);
+    p.fill();
+    for (const [r, color] of [[100, c.edge], [97, "#071a13"], [91, "#28694e"], [75, "#23523e"], [50, "#193b2d"], [25, "#193b2d"]]) {
+      p.strokeStyle = color;
+      p.lineWidth = r === 100 ? 3 : 1;
+      p.beginPath();
+      p.arc(1400, 103, r, 0, TAU);
+      p.stroke();
+    }
+    for (let i = 0; i < 48; i++) {
+      const a = i / 48 * TAU, r = i % 4 ? 88 : 85;
+      line(p, 1400 + Math.cos(a) * r, 103 + Math.sin(a) * r, 1400 + Math.cos(a) * 91, 103 + Math.sin(a) * 91, "#34795b");
+    }
+    line(p, 1308, 103, 1492, 103, "#28513e");
+    line(p, 1400, 11, 1400, 195, "#28513e");
+    text(p, "AUDIENCE", 1400, 38, 9, c.muted, "center");
+    text(p, "CHAT CONTACTS", 1400, 175, 9, c.muted, "center");
+    screen(p, 1514, 34, 325, 132);
+    for (const y of [74, 114]) line(p, 1519, y, 1832, y, "#23362d");
+    for (let y = 37; y < 166; y += 3) {
+      p.fillStyle = "#0e1712";
+      p.fillRect(1515, y, 323, 1);
+    }
+    text(p, "MOD", 1540, 183, 9, c.cyan);
+    text(p, "SUB", 1608, 183, 9, c.green);
+    text(p, "GIFT", 1678, 183, 9, c.amber);
+    text(p, "FOLLOW", 1756, 183, 9, c.muted);
+    text(p, "OBSERVED CHAT CONTACTS", 1518, 196, 8, c.muted);
+    for (const [x, y, w, h] of [[15, 51, 104, 43], [130, 51, 122, 43], [952, 33, 324, 25], [952, 157, 324, 37]]) for (let at2 = y + 2; at2 < y + h; at2 += 3) {
+      p.fillStyle = "#101a14";
+      p.fillRect(x + 1, at2, w - 2, 1);
+    }
+  }
+
+  // web/artwork/cassette-console.js
+  var TAU2 = Math.PI * 2;
+  var gib = (n) => n / 1073741824;
+  var surface = (ctx, w, h) => {
+    const p = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(w, h) : ctx.canvas?.ownerDocument?.createElement("canvas");
+    if (p) {
+      p.width = w;
+      p.height = h;
+    }
+    return p;
+  };
+  function cassette_console_default(options = {}) {
+    const model = consoleModel(options.seed || 0), frame2 = () => "     ";
+    let c = { ...CONSOLE_COLORS }, themeKey = "";
+    let plate, values, caption, audience, audiencePoints, captionKey = "", captionWidth = 0, captionShort = "", densityKey;
+    frame2.update = model.update;
+    frame2.media = model.media;
+    function readings(p) {
+      const s = model.shared.state, stale = s.status === "stale", ok = s.status === "ok", by = (key) => s.readings?.find((r) => r.key === key), color = stale ? c.muted : c.green;
+      const percent = (r) => valid(r) ? `${r.value.toFixed(0)}%` : r?.status === "asleep" ? "ASLEEP" : s.status === "warming" || r?.status === "warming" ? "WAIT" : "N/A";
+      const batt = by("battery"), power = by("power"), flow = ok ? batteryFlow(power) : null;
+      if (valid(batt)) {
+        const end = digits(p, batt.value.toFixed(0).padStart(3, " "), 25, 59, 27, stale ? c.muted : c.amber);
+        text(p, "%", 25 + end, 85, 17, stale ? c.muted : c.amber);
+      } else text(p, percent(batt), 68, 80, 20, c.muted, "center");
+      text(p, flow === null ? stale ? "STALE" : "\u2014 W" : `${flow > 0 ? "+" : flow < 0 ? "\u2212" : ""}${Math.abs(flow).toFixed(1)}W`, 245, 81, 24, stale ? c.muted : flow < 0 ? c.amber : c.green, "right", true);
+      for (let i = 0; i < 24; i++) {
+        const magnitude = flow === null ? 0 : Math.min(12, Math.abs(flow) / 60 * 12), active = flow < 0 ? i < 12 && i >= 12 - magnitude : i >= 12 && i < 12 + magnitude;
+        p.fillStyle = active ? flow < 0 ? c.amber : c.green : "#21342b";
+        p.fillRect(20 + i * 9.65, 111, 7, 12);
+      }
+      const devices = by("gpu")?.devices || [], gpu = devices.find((d) => d.key === "gpu-nvidia" && valid(d) && Number.isFinite(d.temperature_c)) || devices.find((d) => valid(d) && Number.isFinite(d.temperature_c));
+      const temp = ok ? gpu?.temperature_c : null;
+      text(p, gpu?.key === "gpu-nvidia" ? "MAIN" : gpu ? "AUX" : "N/A", 251, 153, 9, c.muted, "right");
+      for (let i = 0; i < 24; i++) {
+        const degrees = 40 + i / 23 * 55;
+        p.fillStyle = Number.isFinite(temp) && temp >= degrees ? degrees >= 95 ? c.red : degrees >= 80 ? c.amber : c.green : "#23352c";
+        p.fillRect(20 + i * 7.2, 165, 5, 9);
+      }
+      text(p, Number.isFinite(temp) ? `${temp.toFixed(0)}\xB0C` : stale ? "STALE" : "N/A", 251, 179, 20, stale ? c.muted : temp >= 95 ? c.red : temp >= 80 ? c.amber : c.green, "right", true);
+      for (let i = 0; i < 2; i++) {
+        const d = devices.find((d2) => d2.key === (i ? "gpu-nvidia" : "gpu-amd")), x = 292 + i * 185, ready = ok && valid(d), name = i ? d?.detail?.match(/(?:RTX|GTX)\s*[\w-]+/)?.[0] || "NVIDIA" : "AMD";
+        text(p, fit(p, `${i ? "MAIN-CORE" : "AUX-GFX"} [${name}]`, 158, 10), x + 8, 47, 10, ready ? c.white : c.muted);
+        const status = stale ? "STALE" : ready ? d.value > 0 ? "ACTIVE" : "IDLE" : d?.status === "asleep" ? "STBY / ASLEEP" : "N/A";
+        text(p, status, x + 8, 60, 9, ready ? c.green : c.amber);
+        text(p, percent(d), x + 166, 61, 20, ready ? c.green : c.muted, "right", true);
+        segments(p, x + 9, 68, 155, 8, ready ? d.value / 100 : null, { count: 18, color: c.green });
+        const aux = [Number.isFinite(d?.temperature_c) ? `${d.temperature_c.toFixed(0)}\xB0C` : "TEMP N/A", d?.memory ? `VRAM ${gib(d.memory.used).toFixed(1)}/${gib(d.memory.total).toFixed(1)} GiB` : "VRAM N/A"].join(" \xB7 ");
+        text(p, fit(p, aux, 159, 8), x + 8, 91, 8, c.muted);
+      }
+      const cpu = by("cpu"), pkg = by("temperature");
+      text(p, "CPU LOAD", 301, 122, 9, c.muted);
+      text(p, percent(cpu), 519, 136, 23, color, "right", true);
+      text(p, valid(pkg) ? `CPU PKG ${pkg.value.toFixed(0)}\xB0C` : "CPU TEMP N/A", 293, 193, 11, stale ? c.muted : c.amber);
+      const cores = Array.isArray(s.cpu_cores) ? s.cpu_cores.slice(0, 128) : [], cols = cores.length <= 16 ? 4 : Math.ceil(Math.sqrt(cores.length)), rows = Math.ceil(cores.length / cols), pitch = Math.min(24, 104 / cols, 47 / Math.max(1, rows));
+      for (let i = 0; i < cores.length; i++) {
+        const x = 542 + (110 - cols * pitch) / 2 + i % cols * pitch, y = 125 + (53 - rows * pitch) / 2 + Math.floor(i / cols) * pitch;
+        p.fillStyle = "#203b2e";
+        p.fillRect(x, y, Math.max(2, pitch - 3), Math.max(2, pitch - 3));
+        if (ok && Number.isFinite(cores[i])) {
+          p.globalAlpha = 0.12 + 0.88 * clamp(cores[i] / 100);
+          p.fillStyle = c.green;
+          p.fillRect(x + 1, y + 1, Math.max(1, pitch - 5), Math.max(1, pitch - 5));
+          p.globalAlpha = 1;
+        }
+      }
+      if (!cores.length) text(p, "N/A", 598, 155, 14, c.muted, "center");
+      text(p, cores.length ? `${cores.length} LOGICAL` : "THREADS N/A", 652, 193, 10, c.muted, "right");
+      const ram = s.ram, storage = s.storage, cap = storage?.capacity;
+      if (ram) {
+        p.globalAlpha = stale ? 0.35 : 0.85;
+        p.fillStyle = c.green;
+        p.fillRect(692, 51, 221 * clamp(ram.used / ram.total), 10);
+        p.globalAlpha = 1;
+        text(p, `${gib(ram.used).toFixed(1)} / ${gib(ram.total).toFixed(1)} GiB`, 803, 80, 19, stale ? c.muted : c.green, "center", true);
+        for (let i = 1; i <= 3; i++) text(p, `${(gib(ram.total) * i / 3).toFixed(0)}G`, 690 + i * 75, 41, 8, c.muted, "right");
+      } else text(p, "RAM N/A", 803, 80, 15, c.muted, "center");
+      const fraction = cap?.total > 0 ? cap.used / cap.total : null;
+      text(p, `DSK-01 // ${fraction === null ? "N/A" : `${(fraction * 100).toFixed(0)}% CAP`}`, 703, 101, 10, c.muted);
+      segments(p, 694, 108, 216, 5, ok ? fraction : null, { count: 36, color: c.amber });
+      text(p, cap ? `HOME FS ${gib(cap.used).toFixed(0)}/${gib(cap.total).toFixed(0)} GiB` : "HOME FS N/A", 692, 127, 12, c.white);
+      text(p, cap ? `${gib(cap.available).toFixed(0)} GiB AV` : "\u2014", 913, 127, 8, c.muted, "right");
+      const io = !stale && Number.isFinite(storage?.read_bps) && Number.isFinite(storage?.write_bps) ? `R ${(storage.read_bps / 1e6).toFixed(1)} / W ${(storage.write_bps / 1e6).toFixed(1)} MB/s` : "I/O N/A";
+      text(p, io, 692, 141, 11, c.white);
+      const probe = s.network?.probe, rtt = ok && probe?.status === "ok" && Number.isFinite(probe.rtt_ms) ? Math.round(probe.rtt_ms) : null;
+      if (rtt !== null && rtt < 1e3) digits(p, String(rtt).padStart(3, "0"), 693, 170, 18, rtt >= 250 ? c.red : rtt >= 100 ? c.amber : c.green);
+      else text(p, stale ? "STALE" : rtt !== null ? `${rtt}` : probe?.status === "checking" ? "WAIT" : "N/A", 692, 189, 16, c.muted);
+      const rate = (v) => ok && Number.isFinite(v) ? `${(v * 8 / 1e6).toFixed(1)}` : "\u2014";
+      text(p, rtt === null ? "RTT N/A" : rtt >= 100 ? "RTT-HIGH" : "RTT-OK", 916, 161, 9, rtt === null ? c.muted : rtt >= 100 ? c.amber : c.green, "right");
+      text(p, `RX ${rate(s.network?.download_bps)} Mb/s`, 916, 182, 12, c.white, "right");
+      text(p, `TX ${rate(s.network?.upload_bps)} Mb/s`, 916, 196, 12, c.white, "right");
+      const activity = s.activity || {}, tags = { SUB: "NEW_SUB", RESUB: "RESUB", FOLLOW: "FOLLOW", GIFT: "GIFT", BITS: "BITS", RAID: "RAID", REDEEM: "REDEEM" };
+      if (!activity.rows?.length) text(p, activity.status === "waiting" ? "WAITING FOR ACTIVITY" : "NO RECENT EVENTS", 1523, 59, 11, c.muted);
+      for (let i = 0; i < Math.min(3, activity.rows?.length || 0); i++) {
+        const row2 = activity.rows[i], y = 50 + i * 40;
+        text(p, `[${row2.time}] ${tags[row2.tag] || row2.tag} >>`, 1523, y, 11, c.amber);
+        text(p, fit(p, String(row2.text).toUpperCase(), 306, 12), 1523, y + 16, 12, c.green);
+      }
+      text(p, activity.status === "preview" ? "PREVIEW" : "SESSION", 1832, 161, 8, c.muted, "right");
+      if (audience) p.drawImage(audience, 1297, 0, 206, 206);
+      for (const contact of s.stream?.contacts || []) {
+        const a = (Math.imul(contact.key, 2654435761) >>> 0) / 4294967296 * TAU2, x = 1400 + Math.cos(a) * 94, y = 103 + Math.sin(a) * 94;
+        contactMark(p, x, y, contact.roles);
+      }
+      p.fillStyle = c.glass;
+      p.fillRect(1338, 82, 124, 42);
+      text(p, "TRAVEL", 1400, 94, 9, c.muted, "center");
+      text(p, travelTime(s.stream, s.stream?.now_ms), 1400, 117, 19, c.amber, "center", true);
+      text(p, s.stream?.status !== "ok" ? "NO SIGNAL" : s.stream.live ? "LIVE" : "OFFLINE", 1400, 148, 10, c.muted, "center");
+    }
+    function contactMark(p, x, y, roles) {
+      p.strokeStyle = roles & 1 ? c.cyan : roles & 2 ? c.green : roles & 4 ? c.amber : c.muted;
+      p.fillStyle = p.strokeStyle;
+      p.lineWidth = 1;
+      if (roles & 1) {
+        p.beginPath();
+        p.moveTo(x, y - 4);
+        p.lineTo(x + 4, y);
+        p.lineTo(x, y + 4);
+        p.lineTo(x - 4, y);
+        p.closePath();
+        p.stroke();
+      } else if (roles & 2) {
+        p.beginPath();
+        p.arc(x, y, 2, 0, TAU2);
+        p.fill();
+        line(p, x - 5, y - 4, x - 5, y + 4, c.green);
+        line(p, x + 5, y - 4, x + 5, y + 4, c.green);
+      } else if (roles & 4) {
+        p.fillRect(x - 2, y - 2, 4, 4);
+      } else {
+        p.beginPath();
+        p.arc(x, y, 1.5, 0, TAU2);
+        p.fill();
+      }
+      if (roles && roles & roles - 1) {
+        p.strokeStyle = c.white;
+        p.strokeRect(x - 6, y - 6, 12, 12);
+      }
+    }
+    frame2.paint = (ctx, width, height, time = 0) => {
+      const key = width + "x" + height, scale = width / 1854;
+      model.tick(time);
+      const s = model.shared.state, reduced = Boolean(s.reduced);
+      const theme = s.theme || {}, nextTheme = [theme.teal, theme.amber, theme.white, theme.muted].join("|");
+      if (themeKey !== nextTheme) {
+        themeKey = nextTheme;
+        c = { ...CONSOLE_COLORS, green: theme.teal || CONSOLE_COLORS.green, cyan: theme.teal || CONSOLE_COLORS.cyan, amber: theme.amber || CONSOLE_COLORS.amber, white: theme.white || CONSOLE_COLORS.white, muted: theme.muted || CONSOLE_COLORS.muted };
+        densityKey = null;
+        audiencePoints = null;
+      }
+      if (densityKey !== key) {
+        densityKey = key;
+        plate = surface(ctx, width, height);
+        values = surface(ctx, width, height);
+        if (plate) {
+          const p = plate.getContext("2d");
+          p.scale(width / 1854, height / 206);
+          paintConsolePlate(p, c);
+        }
+        model.dirty = true;
+        captionKey = "";
+        audiencePoints = null;
+      }
+      if (audiencePoints !== model.shared.points) {
+        audiencePoints = model.shared.points;
+        audience = surface(ctx, Math.round(206 * scale), Math.round(206 * scale));
+        if (audience) {
+          const p = audience.getContext("2d");
+          p.scale(scale, scale);
+          p.beginPath();
+          p.arc(103, 103, 73, 0, TAU2);
+          p.clip();
+          p.fillStyle = c.green;
+          p.globalAlpha = 0.6;
+          for (const [px, py] of audiencePoints) p.fillRect(Math.round(103 + px * 83), Math.round(103 + py * 83), 1.5, 1.5);
+        }
+      }
+      if (model.dirty && values) {
+        const p = values.getContext("2d");
+        p.clearRect(0, 0, width, height);
+        p.save();
+        p.scale(width / 1854, height / 206);
+        readings(p);
+        p.restore();
+        model.dirty = false;
+      }
+      if (plate) ctx.drawImage(plate, 0, 0);
+      if (values) ctx.drawImage(values, 0, 0);
+      ctx.save();
+      ctx.scale(width / 1854, height / 206);
+      const ext = s.external_power, drain = s.readings?.find((r) => r.key === "power")?.detail?.toLowerCase() === "discharging";
+      lamp(ctx, 20, 40, ext === true ? c.green : c.amber, ext === true || drain && (reduced || Math.floor(time * 2) % 2 === 0));
+      text(ctx, s.status === "stale" ? "STALE" : ext === true ? "EXT-PWR" : drain ? "BATT-DRAIN" : "PWR N/A", 31, 44, 10, ext === true ? c.green : c.amber);
+      const thermal = s.readings?.find((r) => r.key === "gpu")?.devices?.some((d) => valid(d) && d.temperature_c >= 95);
+      if (s.status === "ok" && thermal) lamp(ctx, 106, 150, c.red, reduced || Math.floor(time * 2) % 2 === 0);
+      if (!reduced && s.status === "ok" && model.cpuHistory.length) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(298, 142, 226, 32);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.strokeStyle = c.green;
+        ctx.lineWidth = 1.2;
+        let pen = false;
+        const shift = Math.min(1, Math.max(0, time - model.cpuAt));
+        model.cpuHistory.forEach((v, i) => {
+          if (!Number.isFinite(v)) {
+            pen = false;
+            return;
+          }
+          const x = 522 - (model.cpuHistory.length - 1 - i + shift) * 4.65, y = 172 - clamp(v / 100) * 27;
+          if (pen) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+          pen = true;
+        });
+        ctx.stroke();
+        ctx.restore();
+      } else if (reduced) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = c.green;
+        ctx.lineWidth = 1;
+        let pen = false;
+        model.cpuHistory.forEach((v, i) => {
+          if (!Number.isFinite(v)) {
+            pen = false;
+            return;
+          }
+          const x = 522 - (model.cpuHistory.length - 1 - i) * 4.65, y = 172 - clamp(v / 100) * 27;
+          if (pen) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+          pen = true;
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+      lamp(ctx, 822, 157, c.green, !reduced && time - model.probeAt < 0.35);
+      lamp(ctx, 1817, 18, c.amber, !reduced && time - model.rxAt < 0.45);
+      text(ctx, "RX", 1827, 21, 8, c.muted);
+      for (const x of [1026, 1204]) {
+        ctx.fillStyle = "#3b3529";
+        ctx.beginPath();
+        ctx.arc(x, 106, 26, 0, TAU2);
+        ctx.fill();
+        ctx.strokeStyle = "#726a52";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#0c100e";
+        ctx.beginPath();
+        ctx.arc(x, 106, 16, 0, TAU2);
+        ctx.fill();
+        for (let i = 0; i < 3; i++) {
+          const a = model.phase + i * TAU2 / 3;
+          line(ctx, x + Math.cos(a) * 5, 106 + Math.sin(a) * 5, x + Math.cos(a) * 13, 106 + Math.sin(a) * 13, c.muted, 3);
+        }
+        ctx.fillStyle = c.lip;
+        ctx.beginPath();
+        ctx.arc(x, 106, 4, 0, TAU2);
+        ctx.fill();
+      }
+      text(ctx, model.track.status === "playing" ? "\u25B6" : model.track.status === "paused" ? "\u2161" : "\u25A0", 1270, 169, 11, model.track.status === "playing" ? c.green : c.amber, "right");
+      const track = model.track, label = [track.artist, track.title].filter(Boolean).join(" \u2014 ") || { playing: "PLAYING \xB7 METADATA N/A", paused: "PAUSED", stopped: "STOPPED", unavailable: "TRACK DATA UNAVAILABLE" }[track.status];
+      const nextKey = key + "|" + label;
+      if (captionKey !== nextKey) {
+        captionKey = nextKey;
+        ctx.font = `400 17px ${FONT}`;
+        captionWidth = ctx.measureText(label).width;
+        captionShort = fit(ctx, label, 258, 17);
+        caption = surface(ctx, Math.ceil(Math.min(8192, captionWidth * scale + 2)), Math.ceil(22 * scale));
+        if (caption) {
+          const p = caption.getContext("2d");
+          p.scale(scale, scale);
+          text(p, label, 0, 18, 17, c.green);
+        }
+      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(960, 36, 258, 19);
+      ctx.clip();
+      const overflow = Math.max(0, captionWidth - 258), duration = overflow / 25, cycle = duration + 4, phase = model.trackTime % cycle, offset = reduced ? 0 : Math.min(overflow, Math.max(0, phase - 2) * 25);
+      if (reduced) text(ctx, captionShort, 960, 52, 17, c.green);
+      else if (caption) ctx.drawImage(caption, 960 - offset, 36, caption.width / scale, caption.height / scale);
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(1073, 93, 82, 26);
+      ctx.clip();
+      ctx.strokeStyle = c.green;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const bass = reduced ? 0 : (model.smooth[0] + model.smooth[1] + model.smooth[2]) / 3, high = reduced ? 0 : (model.smooth[12] + model.smooth[18]) / 2;
+      for (let i = 0; i <= 40; i++) {
+        const x = 1074 + i * 2, y = 106 + Math.sin(i * 0.32 - time * 3) * bass * 8 + Math.sin(i * 0.9 + time * 2) * high * 3;
+        if (i) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+      for (let i = 0; i < 12; i++) for (let j = 0; j < 5; j++) {
+        const level = (model.smooth[i * 2] + model.smooth[i * 2 + 1]) / 2;
+        ctx.fillStyle = !reduced && level * 5 > j ? c.green : "#182a21";
+        ctx.fillRect(960 + i * 25.6, 190 - j * 3.5, 21, 2.5);
+      }
+      if (!reduced) {
+        const angle = time * 0.72;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(1400, 103, 73, 0, TAU2);
+        ctx.clip();
+        ctx.fillStyle = c.green;
+        ctx.globalAlpha = 0.07;
+        ctx.beginPath();
+        ctx.moveTo(1400, 103);
+        ctx.arc(1400, 103, 73, angle - 0.35, angle);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 0.4;
+        line(ctx, 1400, 103, 1400 + Math.cos(angle) * 73, 103 + Math.sin(angle) * 73, c.green);
+        ctx.globalAlpha = 1;
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(1400, 103, 73, 0, TAU2);
+        ctx.clip();
+        ctx.fillStyle = c.green;
+        if (s.stream?.radar?.status === "ok") for (let i = 0; i < 4; i++) for (const [x, y, a] of model.audienceBins[((Math.floor(angle % TAU2 / TAU2 * 120) - i) % 120 + 120) % 120] || []) {
+          const delta = ((angle - a) % TAU2 + TAU2) % TAU2;
+          if (delta < 0.12) {
+            ctx.globalAlpha = 0.8 * (1 - delta / 0.12);
+            ctx.fillRect(x - 1, y - 1, 3, 3);
+          }
+        }
+        ctx.restore();
+        ctx.fillStyle = c.glass;
+        ctx.fillRect(1338, 82, 124, 42);
+        text(ctx, "TRAVEL", 1400, 94, 9, c.muted, "center");
+        text(ctx, travelTime(s.stream, s.stream?.now_ms), 1400, 117, 19, c.amber, "center", true);
+      }
+      for (const [x, roles] of [[1527, 1], [1595, 2], [1667, 4], [1745, 8]]) contactMark(ctx, x, 180, roles);
+      ctx.restore();
+    };
+    return frame2;
+  }
+
+  // web/activity-feed.js
+  var TAGS = Object.freeze({ follow: "FOLLOW", sub: "SUB", resub: "RESUB", gift: "GIFT", bits: "BITS", redemption: "REDEEM", raid: "RAID", faceoff: "DUEL" });
+  var KINDS = new Set(Object.keys(TAGS));
+  var segmenter2 = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(void 0, { granularity: "grapheme" }) : null;
+  function clip(value, limit) {
+    const text2 = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/gu, " ").trim();
+    const parts = segmenter2 ? Array.from(segmenter2.segment(text2), (s) => s.segment) : Array.from(text2);
+    return parts.length > limit ? parts.slice(0, limit - 1).join("") + "\u2026" : text2;
+  }
+  function normalize(value) {
+    if (!value || typeof value.id !== "string" || !value.id || value.id.length > 256 || !KINDS.has(value.kind) || !Number.isSafeInteger(value.sequence) || value.sequence < 1 || !Number.isFinite(value.received_at) || value.received_at < 0 || value.received_at > 864e13) return null;
+    return {
+      id: value.id,
+      sequence: value.sequence,
+      received_at: value.received_at,
+      kind: value.kind,
+      actor: clip(value.actor || "Anonymous", 80),
+      amount: Number.isSafeInteger(value.amount) && value.amount >= 0 ? value.amount : null,
+      detail: clip(value.detail, 120)
+    };
+  }
+  function row(event) {
+    const at2 = new Date(event.received_at), time = [at2.getHours(), at2.getMinutes()].map((n2) => String(n2).padStart(2, "0")).join(":");
+    const n = event.amount;
+    const extra = event.kind === "redemption" || event.kind === "faceoff" ? event.detail : n === null ? "" : event.kind === "resub" ? `${n} months` : event.kind === "gift" ? `${n} subs` : event.kind === "bits" ? `+${n} bits` : event.kind === "raid" ? `${n} raiders` : "";
+    return { time, tag: TAGS[event.kind], text: clip(event.actor + (extra ? " \xB7 " + extra : ""), 78), actor: event.actor, detail: extra, sequence: event.sequence };
+  }
+  function createActivityFeed() {
+    let events = [], view = { status: "waiting", rows: [] };
+    return {
+      update(data2 = {}) {
+        if (!data2 || typeof data2 !== "object") return false;
+        const snapshot = Array.isArray(data2.entries);
+        const incoming = (snapshot ? data2.entries.slice(-20) : [data2.event]).map(normalize).filter(Boolean);
+        if (!snapshot && !incoming.length) return false;
+        const merged = new Map((snapshot ? events.filter((e) => e.kind === "faceoff") : events).map((event) => [event.id, event]));
+        for (const event of incoming) if (!merged.has(event.id)) merged.set(event.id, event);
+        const next = [...merged.values()].sort((a, b) => a.received_at - b.received_at || a.sequence - b.sequence).slice(-20);
+        const status = data2.preview === true ? "preview" : "ok";
+        if (status === view.status && JSON.stringify(next) === JSON.stringify(events)) return false;
+        events = next;
+        view = { status, rows: events.slice(-3).reverse().map(row) };
+        return true;
+      },
+      reset() {
+        events = [];
+        view = { status: "waiting", rows: [] };
+      },
+      snapshot() {
+        return view;
+      }
+    };
+  }
+
+  // web/console-adapters.js
+  var number = (v, min = 0, max = 1e15) => Number.isFinite(v) && v >= min && v <= max ? v : null;
+  var capacity = (c) => c && number(c.total, 1) !== null && number(c.used, 0, c.total) !== null && number(c.available, 0, c.total) !== null ? { used: c.used, total: c.total, available: c.available } : null;
+  var states = /* @__PURE__ */ new Set(["ok", "warming", "unavailable", "asleep", "stale"]);
+  var reading = (r, gpu = false) => ({
+    key: r.key,
+    status: states.has(r.status) ? r.status : "unavailable",
+    value: number(r.value, r.key === "temperature" ? -20 : 0, r.key === "power" ? 1e5 : r.key === "temperature" ? 150 : 100),
+    detail: gpu ? String(r.detail || "").slice(0, 128) : ["Charging", "Discharging", "Full", "Not charging"].includes(r.detail) ? r.detail : "Unknown state",
+    ...gpu ? { temperature_c: number(r.temperature_c, -20, 150), memory: capacity(r.memory) } : {}
+  });
+  function normalizeConsoleTelemetry(data2, now = Date.now()) {
+    if (!data2 || typeof data2 !== "object" || !Array.isArray(data2.readings)) return null;
+    const keys = ["cpu", "ram", "temperature", "battery", "power", "gpu"];
+    const readings = data2.readings.slice(0, 32).filter((r) => r && keys.includes(r.key)).map((r) => ({ ...reading(r), ...r.key === "gpu" ? { devices: Array.isArray(r.devices) ? r.devices.slice(0, 2).filter((d) => d && ["gpu-amd", "gpu-nvidia"].includes(d.key)).map((d) => reading(d, true)) : [] } : {} }));
+    const net = data2.network || {}, probe = net.probe || {}, storage = data2.storage || {};
+    const deck = data2.deck && typeof data2.deck === "object" ? {
+      ...data2.deck.track && typeof data2.deck.track === "object" ? { track: { status: ["playing", "paused", "stopped"].includes(data2.deck.track.status) ? data2.deck.track.status : "unavailable", artist: clean(data2.deck.track.artist, 128), title: clean(data2.deck.track.title, 256) } } : {},
+      ...Array.isArray(data2.deck.bands) && data2.deck.bands.length === 48 ? { bands: data2.deck.bands.map((v) => number(v, 0, 1) ?? 0) } : {}
+    } : null;
+    return {
+      sampled_at: number(data2.sampled_at, 0, now + 5e3) ?? now,
+      status: states.has(data2.status) ? data2.status : "ok",
+      readings,
+      ...deck ? { deck } : {},
+      external_power: typeof data2.external_power === "boolean" ? data2.external_power : null,
+      cpu_cores: Array.isArray(data2.cpu_cores) ? data2.cpu_cores.slice(0, 128).map((v) => number(v, 0, 100)) : [],
+      ram: capacity(data2.ram),
+      storage: { status: states.has(storage.status) ? storage.status : "unavailable", capacity: capacity(storage.capacity), read_bps: number(storage.read_bps), write_bps: number(storage.write_bps) },
+      network: { status: states.has(net.status) ? net.status : "unavailable", download_bps: number(net.download_bps), upload_bps: number(net.upload_bps), probe: { status: ["ok", "checking", "unreachable"].includes(probe.status) ? probe.status : "unavailable", rtt_ms: number(probe.rtt_ms, 0, 6e4), sequence: Number.isSafeInteger(probe.sequence) && probe.sequence >= 0 ? probe.sequence : 0 } }
+    };
+  }
+  function localConsoleActivity(now = Date.now) {
+    const feed2 = createActivityFeed();
+    let sequence = 0;
+    const events = [];
+    return {
+      push(event) {
+        if (!event || !["follow", "sub", "resub", "gift", "bits", "redemption", "raid"].includes(event.kind)) return false;
+        if (event.id && events.some((e) => e.id === event.id)) return false;
+        const next = {
+          id: String(event.id || `local-${sequence + 1}`).slice(0, 256),
+          sequence: ++sequence,
+          received_at: number(event.received_at, 0, 864e13) ?? now(),
+          kind: event.kind,
+          actor: event.is_anonymous === true ? "Anonymous" : clean(event.actor || "Anonymous", 100),
+          amount: Number.isSafeInteger(event.amount) && event.amount >= 0 ? event.amount : null,
+          detail: clean(event.detail, 150)
+        };
+        events.push(next);
+        if (events.length > 20) events.shift();
+        return feed2.update({ preview: true, entries: events });
+      },
+      snapshot: () => feed2.snapshot()
+    };
+  }
+
+  // web/console-demo-source.js
+  function createConsoleDemo({ onTelemetry, onEvent, now = Date.now, schedule = setInterval, cancel = clearInterval }) {
+    const G = 1073741824, start = now() - 5025e3;
+    let step = 0, timer = null;
+    const tick = () => {
+      const at2 = now(), cpu = 35 + Math.sin(step * 0.36) * 18, charging = step % 80 >= 60;
+      const readings = ["cpu", "ram", "temperature", "battery", "power", "gpu"].map((key, i) => ({ key, status: "ok", value: [cpu, 48, 64 + Math.sin(step * 0.2) * 4, 82, 12.5 + Math.sin(step * 0.3) * 4, 42][i], detail: i === 3 || i === 4 ? charging ? "Charging" : "Discharging" : "" }));
+      readings[5].devices = [
+        { key: "gpu-amd", status: "ok", value: 17 + Math.sin(step * 0.4) * 12, temperature_c: 64, memory: { used: 0.2 * G, total: 0.5 * G, available: 0.3 * G } },
+        { key: "gpu-nvidia", status: "ok", value: 42 + Math.sin(step * 0.24) * 25, detail: "GeForce RTX 3060 Laptop GPU", temperature_c: 71, memory: { used: 5.1 * G, total: 6 * G, available: 0.9 * G } }
+      ];
+      onTelemetry({
+        sampled_at: at2,
+        status: "ok",
+        readings,
+        external_power: charging,
+        cpu_cores: Array.from({ length: 12 }, (_, i) => Math.max(0, Math.min(100, cpu + Math.sin(step * 0.5 + i) * 28))),
+        ram: { used: 7.2 * G, total: 15 * G, available: 7.8 * G },
+        storage: { status: "ok", capacity: { used: 412 * G, total: 1e3 * G, available: 588 * G }, read_bps: 2e6, write_bps: 1e6 },
+        network: { status: "ok", download_bps: 15e6, upload_bps: 2e6, probe: { status: "ok", rtt_ms: 16 + Math.sin(step * 0.1) * 3, sequence: 1 + Math.floor(step / 15) } },
+        stream: { status: "ok", live: true, started_at: new Date(start).toISOString(), now_ms: at2, radar: { status: "ok", count: 37 }, contacts: [{ key: 1, roles: 1 }, { key: 2, roles: 2 }, { key: 3, roles: 4 }, { key: 4, roles: 8 }] },
+        deck: { track: { status: "playing", artist: "Seatbelts", title: "Tank! \xB7 Lagrang3 demonstration tape" }, bands: Array.from({ length: 48 }, (_, i) => Math.max(0, (Math.sin(i * 0.48 + step * 0.5) + 1) * 0.32 + Math.sin(i * 0.17 + step) * 0.1)) }
+      });
+      if (step > 0 && step % 14 === 0) onEvent({ kind: ["follow", "sub", "gift", "raid"][Math.floor(step / 14) % 4], actor: ["NeonFern", "CopperCircuit", "TheNightShift", "MidnightArcade"][Math.floor(step / 14) % 4], amount: 5 });
+      step++;
+    };
+    return {
+      setActive(value) {
+        if (value && timer === null) {
+          tick();
+          timer = schedule(tick, 1e3);
+        } else if (!value) {
+          cancel(timer);
+          timer = null;
+        }
+      },
+      destroy() {
+        cancel(timer);
+        timer = null;
+      }
+    };
+  }
+
+  // web/console-demo-entry.js
+  var canvas = document.querySelector("canvas");
+  var frame = cassette_console_default({ seed: 17 });
+  var motion = matchMedia("(prefers-reduced-motion: reduce)");
+  var data = { readings: [], status: "warming" };
+  var feed = localConsoleActivity();
+  var manual = false;
+  var elapsed = 0;
+  var last = performance.now();
+  var job = null;
+  var at = Date.now();
+  for (const [kind, actor, amount, delay] of [["follow", "NeonFern", null, 18e4], ["gift", "TheNightShift", 5, 12e4], ["raid", "MidnightArcade", 42, 6e4]]) feed.push({ kind, actor, amount, received_at: at - delay });
+  function paint() {
+    frame.paint(canvas.getContext("2d"), canvas.width, canvas.height, elapsed);
+  }
+  function update(received = false) {
+    frame.update({ ...data, activity: { ...feed.snapshot(), received }, reduced: motion.matches });
+    if (!document.hidden) paint();
+  }
+  function animate(now) {
+    job = null;
+    if (document.hidden || motion.matches) return;
+    if (now - last >= 1e3 / 30) {
+      elapsed += Math.min(0.1, (now - last) / 1e3);
+      last = now;
+      paint();
+    }
+    job = requestAnimationFrame(animate);
+  }
+  function resize() {
+    document.getElementById("stage").style.setProperty("--scale", Math.min(innerWidth / 1920, innerHeight / 1080));
+    canvas.width = Math.round(1854 * devicePixelRatio);
+    canvas.height = Math.round(206 * devicePixelRatio);
+    update();
+  }
+  var demo = createConsoleDemo({ onTelemetry: (sample) => {
+    data = sample;
+    update();
+  }, onEvent: (event) => {
+    feed.push(event);
+    update(true);
+  } });
+  window.updateTelemetry = (sample) => {
+    if (sample === null) {
+      manual = false;
+      demo.setActive(!document.hidden);
+      return true;
+    }
+    const next = normalizeConsoleTelemetry(sample);
+    if (!next) return false;
+    manual = true;
+    demo.setActive(false);
+    data = { ...next, stream: data.stream };
+    update();
+    return true;
+  };
+  window.pushTwitchEvent = (event) => {
+    if (event === null) feed = localConsoleActivity();
+    else if (!feed.push(event)) return false;
+    update(event !== null);
+    return true;
+  };
+  function visibility() {
+    cancelAnimationFrame(job);
+    job = null;
+    last = performance.now();
+    demo.setActive(!manual && !document.hidden);
+    if (!document.hidden) {
+      update();
+      if (!motion.matches) job = requestAnimationFrame(animate);
+    }
+  }
+  document.addEventListener("visibilitychange", visibility);
+  motion.addEventListener("change", visibility);
+  window.addEventListener("resize", resize);
+  window.addEventListener("beforeunload", () => {
+    demo.destroy();
+    cancelAnimationFrame(job);
+  });
+  resize();
+  visibility();
+})();
+</script></html>

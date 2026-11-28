@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stream Overlay v4</title>
+<style>
+:root {
+  /* The terminal cell has 11 blank pixels below the visible 35px `3`.
+     Move both layers together so its ink meets the viewport bottom. */
+  --bottom-ink-offset: 11px;
+  /* Extend only upward, retaining the approved clearance above the last row. */
+  --panel-top-extension: 18px;
+  --panel-offset: calc(24px + var(--bottom-ink-offset) - var(--panel-top-extension));
+  --border: #906c50;
+  --bg: #05182e;
+  --bg-dark: #031222;
+  --bg-darker: #020c17;
+  --bg-lighter: #0a2540;
+  --fg: #f6dcac;
+  --fg-dark: #3f8f8a;
+  --fg-light: #a7c9c6;
+  --accent: #faa968;
+  --selection: #134e5a;
+  --muted: #2a6b78;
+  --red: #f85525;
+  --yellow: #e97b3c;
+  --orange: #faa968;
+  --green: #028391;
+  --cyan: #8cbfb8;
+  --blue: #3f8f8a;
+  --magenta: #3f8f8a;
+  --brown: #743d1e;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); }
+#stage { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px;
+  transform-origin: top left; background: var(--bg); }
+#bg { position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: linear-gradient(180deg, var(--bg-darker), var(--bg)); overflow: hidden; }
+#ttfx { position: absolute; inset: 0; pointer-events: none; opacity: 0.55; }
+#stage .xterm, #stage .xterm-viewport, #stage .xterm-screen { background: transparent !important; }
+/* no scrollbars on overlay terminals (xterm.css forces overflow-y: scroll) */
+#stage .xterm-viewport { scrollbar-width: none; overscroll-behavior: none; }
+#stage .xterm-viewport::-webkit-scrollbar { width: 0; height: 0; display: none; }
+.region { position: absolute; border: 1px solid var(--border); }
+#camera { left: 32px; top: 32px; width: 1360px; height: 784px; background: transparent;
+  border: 0; z-index: 1; }
+#camera-video { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; background: #000; display: none; }
+#camera-video.on { display: block; }
+#chat { right: 32px; top: 32px; width: 464px; height: 784px; background: transparent;
+  border: 1px solid transparent; display: flex; flex-direction: column; z-index: 1; }
+#chat-head { display: flex; align-items: center; min-height: 40px; padding: 2px 14px;
+  overflow: hidden; border-bottom: 1px solid transparent; }
+#ttfx-chat { position: relative; top: 2px; flex: none; width: calc(100% + 14px); height: 34px;
+  overflow: hidden; pointer-events: none; }
+#chat-log { flex: 1; overflow: hidden; padding: 16px 20px; font-size: 24px;
+  font-family: monospace; overflow-wrap: anywhere;
+  line-height: 1.4; }
+#strip { left: 0; bottom: 0; width: 1920px; height: 264px; position: absolute;
+  z-index: 1; overflow: visible; isolation: isolate; }
+#audio-visualizer { position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 100%; height: auto;
+  pointer-events: none; z-index: 1; }
+#ttfx-strip { position: absolute; inset: 0;
+  overflow: hidden; pointer-events: none; z-index: 2; }
+/* Artwork fills the frame's 1854×206 interior; geometry is in panel-layout.js. */
+.panel-art { position: absolute; pointer-events: none; z-index: 1; font-variant-numeric: tabular-nums; }
+#strip:not(.raiding) #audio-visualizer,
+#strip.radar-closeup #audio-visualizer { top: calc(50% + var(--panel-offset)); }
+#strip.raiding .panel-art { visibility: hidden; }
+#strip.raiding:not(.radar-closeup) #ttfx-strip { visibility: hidden; }
+#faceoff { position:absolute; left:33px; top:calc(var(--panel-offset) + 13px); z-index:3; pointer-events:none; }
+#strip.raiding #faceoff { visibility:hidden; }
+#ttfx-strip > .xterm { position: absolute; left: 0; bottom: 0; }
+#debug { position: absolute; top: 8px; left: 8px; font-size: 12px; color: var(--muted);
+  display: none; background: rgba(0,0,0,.5); padding: 6px 8px; border-radius: 4px; }
+body.debug #debug { display: block; }
+@keyframes chat-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.chat-row { margin-bottom: 10px; animation: chat-in .25s ease-out; }
+.chat-message { padding: 2px 5px; border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-darker) 62%, transparent);
+  box-shadow: 0 0 7px 4px color-mix(in srgb, var(--bg-darker) 44%, transparent);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000; }
+.chat-author { font-weight: 700; }
+.chat-emote { height: 1.4em; max-width: 100%; vertical-align: middle; margin: 0 2px; }
+.chat-emote-missing { font-size: 18px; }
+.chat-row.chat-expired { opacity: 0; transition: opacity .8s ease; }
+.chat-paused .chat-row { animation: none; transition: none; }
+.chat-prompt { height: 1.4em; }
+.chat-prompt[hidden] { display: none; }
+.chat-cursor { color: var(--fg); text-shadow: 0 0 4px #000, 0 1px 2px #000; }
+.chat-cursor.is-off { visibility: hidden; }
+#ttfx-chat .xterm-rows span { text-shadow: 0 1px 3px #000, 1px 0 2px #000, -1px 0 2px #000; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-row { animation: none; transition: none; }
+}
+#alerts { position: absolute; left: 1424px; top: 32px; width: 464px; height: 784px;
+  align-items: center; justify-content: center; flex-direction: column; display: flex;
+  background: color-mix(in srgb, var(--bg-darker) 92%, transparent); border: 2px solid var(--red); z-index: 5;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .2s ease, visibility .2s; }
+#alerts.show { opacity: 1; visibility: visible; pointer-events: auto; }
+@font-face {
+  font-family: Orbitron;
+  src: url("speedometer-orbitron.ttf") format("truetype");
+  font-weight: 400 900;
+  font-display: swap;
+}
+#vehicle-speed {
+  position: absolute; top: 40px; left: 40px; z-index: 2; width: 400px; height: 223px;
+  pointer-events: none; font: 600 16px/1 Orbitron, monospace;
+  font-variant-numeric: tabular-nums; color: #48c5e3;
+}
+#vehicle-speed[hidden], #vehicle-speed [hidden] { display: none; }
+.vehicle-speed-frame {
+  position: absolute; inset: 7.15% 5% 7.15%;
+  border: 2px solid #1a3c49; border-radius: 8px;
+  background: radial-gradient(ellipse at 27% 48%, #16404d, #091b23 65%, #071117);
+  box-shadow: 0 0 16px #02151b;
+}
+.vehicle-speed-art {
+  position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 3px, #071117 3px 5px),
+    linear-gradient(90deg, #37bfdc 30%, #72d4d0 65%, #ef814f 85%);
+}
+.vehicle-speed-headline {
+  position: absolute; left: 8%; top: 11.5%; color: #8fc2ca;
+  font-size: 12px; letter-spacing: .14em; opacity: .6;
+}
+#vehicle-speed.at-limit .vehicle-speed-headline { color: #ef9a72; opacity: 1; }
+#vehicle-speed-limit {
+  position: absolute; top: 11.8%; left: 62.7%; font-size: 20px; color: #25a8cc;
+}
+.vehicle-speed-track {
+  position: absolute; inset: 0; mix-blend-mode: screen;
+  clip-path: polygon(8.3% 84.4%, 34% 84.4%, 50% 84.4%, 54% 82.5%, 58% 78%,
+    61% 71%, 64% 61%, 67% 51%, 70% 40%, 73% 29%, 76% 20%, 79% 14%,
+    82% 11.8%, 92% 11.8%, 92% 89.6%, 8.3% 89.6%);
+}
+.vehicle-speed-track > .vehicle-speed-art { opacity: .20; }
+.vehicle-speed-track .vehicle-speed-fill { opacity: 1; clip-path: inset(0 var(--speed-unfilled, 91.7%) 0 0); }
+.vehicle-speed-values { position: absolute; left: 8%; top: 15%; white-space: nowrap; }
+#vehicle-speed-value {
+  display: block; font-size: 176px; font-weight: 900; letter-spacing: -.045em;
+  line-height: .84; transform: scaleX(.73); transform-origin: left;
+  text-shadow: 0 0 17px #20bed175;
+}
+#vehicle-speed-value.three-digits { font-size: 118px; padding-top: 49px; }
+#vehicle-speed-unit { display: block; margin-top: 0; font-size: 10px; text-transform: uppercase; }
+#vehicle-speed.at-limit .vehicle-speed-values { color: #ff463b; }
+#vehicle-speed.at-limit #vehicle-speed-value { text-shadow: 0 0 16px #ff45378a; }
+.vehicle-speed-demo { position: absolute; bottom: 8.3%; left: 46%; font-size: 7px; color: #82a7ad; }
+</style>
+<link rel="stylesheet" href="xterm.css">
+<script src="xterm.min.js"></script>
+<script src="addon-webgl.js"></script>
+</head>
+<body>
+<div id="stage">
+  <div id="bg"><div id="ttfx"></div></div>
+  <div id="camera" class="region" role="region" aria-label="Camera video">
+    <video id="camera-video" autoplay muted playsinline></video>
+  </div>
+  <section id="vehicle-speed" aria-label="Vehicle speed" hidden>
+    <div class="vehicle-speed-frame" aria-hidden="true"></div>
+    <span class="vehicle-speed-headline" aria-hidden="true">SPEED MONITOR</span>
+    <strong id="vehicle-speed-limit" aria-label="Unknown speed limit">—</strong>
+    <div class="vehicle-speed-track" aria-hidden="true">
+      <div class="vehicle-speed-art"></div>
+      <div class="vehicle-speed-art vehicle-speed-fill"></div>
+    </div>
+    <div class="vehicle-speed-values">
+      <strong id="vehicle-speed-value"></strong>
+      <span id="vehicle-speed-unit">mph</span>
+    </div>
+    <span class="vehicle-speed-demo" hidden>DEMO</span>
+  </section>
+  <section id="chat" class="region" aria-label="Chat">
+    <div id="chat-head"><div id="ttfx-chat"></div></div>
+    <div id="chat-log"></div>
+  </section>
+  <div id="strip" aria-label="Audio visualization">
+    <canvas id="audio-visualizer" aria-hidden="true"></canvas>
+    <div id="ttfx-strip"></div>
+    <canvas id="faceoff" width="1854" height="206" hidden aria-label="Chat emote faceoff"></canvas>
+  </div>
+  <div id="alerts" aria-hidden="true">
+    <div id="ttfx-alert" style="width:100%;height:100%;overflow:hidden;pointer-events:none;"></div>
+  </div>
+  <div id="debug">debug</div>
+</div>
+<script src="ascii-panel.js"></script>
+<script>
+(function () {
+  "use strict";
+  const STAGE_W = 1920, STAGE_H = 1080;
+  const stage = document.getElementById("stage");
+  function fit() {
+    let scale = Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H);
+    // Snap to exactly 1.0 when the window is close to the design size: a
+    // fractional stage scale makes the compositor raster-snapping flicker
+    // scaled layers by +-1px per invalidation (bands/clusters jump for a
+    // frame). A small letterbox margin at window edges is invisible next to
+    // that; OBS sources are exactly 1920x1080 so this is a no-op there.
+    if (scale > 0.94 && scale < 1.06) scale = 1;
+    const x = Math.max(0, (window.innerWidth - STAGE_W * scale) / 2);
+    const y = Math.max(0, (window.innerHeight - STAGE_H * scale) / 2);
+    // integer translate: keep the letterbox phase-free too
+    stage.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) scale(${scale})`;
+  }
+  window.addEventListener("resize", fit);
+  fit();
+
+  const debug = new URLSearchParams(location.search).has("debug");
+  if (debug) document.body.classList.add("debug");
+
+  // Camera source: ?cam=gum uses getUserMedia, ?cam=<url> uses a stream URL.
+  // Without ?cam the <video> stays hidden (no black box over the camera region).
+  (function () {
+    const src = new URLSearchParams(location.search).get("cam");
+    if (!src) return;
+    const video = document.getElementById("camera-video");
+    if (!video) return;
+    video.classList.add("on");
+    if (src === "gum") {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+          video.srcObject = stream;
+          video.play().catch(() => {});
+        }).catch(() => {});
+      }
+    } else {
+      video.src = src;
+      video.play().catch(() => {});
+    }
+  })();
+
+  window.Overlay = {
+    stage,
+    chatLog: document.getElementById("chat-log"),
+    strip: document.getElementById("strip"),
+    debug: document.getElementById("debug"),
+    handlers: {},
+    on(type, fn) { (this.handlers[type] ||= []).push(fn); },
+    emit(type, data) {
+      const list = this.handlers[type];
+      if (list) for (const fn of list) { try { fn(data); } catch (e) { console.error(e); } }
+    },
+    setTheme(vars) {
+      const r = document.documentElement.style;
+      for (const k in vars) r.setProperty(k, vars[k]);
+      const css = getComputedStyle(document.documentElement);
+      const names = ['black','red','green','yellow','blue','magenta','cyan','white',
+        'brightBlack','brightRed','brightGreen','brightYellow','brightBlue','brightMagenta','brightCyan','brightWhite'];
+      const terminalTheme = { background: 'transparent', foreground: css.getPropertyValue('--fg').trim(),
+        cursor: css.getPropertyValue('--accent').trim(), selectionBackground: css.getPropertyValue('--selection').trim() };
+      names.forEach((name, i) => { const c = css.getPropertyValue(`--ansi-${i}`).trim(); if (c) terminalTheme[name] = c; });
+      this.terminalTheme = terminalTheme;
+      for (const entry of Object.values(this.ttfxTerms || {})) entry.term.options.theme = { ...terminalTheme };
+    },
+  };
+
+  // ttfx terminals (xterm.js) for bg / strip / chat / alert.
+  // Grid dimensions arrive from the backend via the ttfx-config SSE event so
+  // they always match the ttfx canvas; hardcoded values are just the fallback.
+  (function () {
+    if (typeof Terminal === "undefined") return;
+    const TTFX_DEFAULTS = { bg: [95, 24], strip: [126, 6], chat: [29, 1], alert: [26, 20] };
+    const tTerms = {};
+
+    // Measure the REAL monospace cell size: the 0.6/1.2em guesses understate the
+    // line height (~1.333em), which made terminal content taller than its region
+    // and clipped the bottom rows (scrollbar + "text typed below the bottom").
+    let cellRatio0 = null;
+    function measureCell() {
+      if (cellRatio0) return cellRatio0;
+      let cw = 0, chh = 1.333;
+      try {
+        const widthSample = document.createElement("div");
+        widthSample.style.cssText = "position:absolute;top:-9999px;visibility:hidden;white-space:pre;font-family:monospace;font-size:100px;";
+        widthSample.textContent = "M".repeat(20);
+        const heightSample = document.createElement("div");
+        heightSample.style.cssText = "position:absolute;top:-9999px;visibility:hidden;white-space:pre;font-family:monospace;font-size:100px;display:inline-block;";
+        heightSample.textContent = "M\nM\nM";
+        document.body.append(widthSample, heightSample);
+        cw = widthSample.getBoundingClientRect().width / 2000;   // 20 glyphs @ 100px
+        chh = heightSample.offsetHeight / 300;                    // 3 line boxes @ 100px
+        widthSample.remove(); heightSample.remove();
+      } catch (e) {}
+      cellRatio0 = (cw > 0.3 && cw < 1 && chh > 0.8 && chh < 2.5) ? { cw, ch: chh } : { cw: 0.6, ch: 1.333 };
+      return cellRatio0;
+    }
+
+    function openTerm(el, cols, rows, fontSize, lineHeight) {
+      const term = new Terminal({
+        cols: cols, rows: rows, fontSize: fontSize, lineHeight: lineHeight,
+        fontFamily: "monospace", cursorBlink: false, disableStdin: true,
+        scrollback: 0, convertEol: false, allowTransparency: true,
+        theme: window.Overlay.terminalTheme || { background: "transparent", foreground: getComputedStyle(document.documentElement).getPropertyValue("--fg").trim() },
+      });
+      term.open(el);
+      term.write('\x1b[?25l');
+      // The GPU glyph atlas renders the full-screen effect in one pass.
+      // xterm falls back to its built-in renderer if WebGL cannot start.
+      // Its bundled atlas uses linear filters without mipmaps for Wayland GPU compatibility.
+      // The strip and chat callout sit over transparent/composited surfaces;
+      // xterm's WebGL canvas can composite cleared cells as black in OBS/browser
+      // capture, so use the DOM renderer to keep empty cells transparent.
+      if (el.id !== "ttfx-strip" && el.id !== "ttfx-chat" && window.WebglAddon) {
+        try {
+          const Addon = window.WebglAddon.WebglAddon || window.WebglAddon;
+          term.loadAddon(new Addon());
+        } catch (e) {}
+      }
+      return term;
+    }
+
+    // Snap the row pitch to a whole CSS pixel: xterm positions rows at
+    // y = row * cellHeight, and a fractional cell height (~87.98px) puts every
+    // row on a subpixel phase — each repaint re-samples the band edges, which
+    // on long bright dot-lines reads as lines sliding up/down while the
+    // animation runs. lineHeight scales the auto line box so cellHeight lands
+    // on an integer.
+    function snappedLineHeight(fontSize, ch) {
+      // xterm requires lineHeight >= 1, so snap to the ceil: the ratio is
+      // then >= 1 by construction (round() could go below 1 and make the
+      // Terminal constructor throw — seen live: lineHeight 0.99268 for the
+      // strip at fs 31)
+      const want = Math.ceil(fontSize * ch);
+      const lh = want / (fontSize * ch);
+      return (lh >= 1 && lh < 1.3) ? lh : 1;
+    }
+
+    function makeTerm(target, cols, rows) {
+      const containerId = target === "bg" ? "ttfx" : "ttfx-" + target;
+      const el = document.getElementById(containerId);
+      if (!el) return null;
+      const rw = el.clientWidth, rh = el.clientHeight;   // layout px, transform-independent
+      if (!rw || !rh) return null;
+      const { cw, ch } = measureCell();
+      // The full-screen TTFX field uses slightly oversized native terminal
+      // cells, centered horizontally with the bottom `3` ink at the viewport edge.
+      // This fills the stage
+      // without scaling the glyph canvas, which can shimmer during animation.
+      let fontSize = target === "bg" ? 35 : Math.max(6, Math.floor(Math.min(rw / (cols * cw), rh / (rows * ch))));
+      let lineHeight = snappedLineHeight(fontSize, ch);
+      let term;
+      try { term = openTerm(el, cols, rows, fontSize, lineHeight); } catch (e) { console.error(e); return null; }
+      // verify against xterm's actual rendered size; shrink if it still overflows
+      for (let i = 0; target !== "bg" && i < 2; i++) {
+        const screen = el.querySelector(".xterm-screen");
+        if (!screen) break;
+        const dw = screen.offsetWidth - rw, dh = screen.offsetHeight - rh;
+        if (dw <= 0 && dh <= 0) break;
+        const avail = Math.min(rw / screen.offsetWidth, rh / screen.offsetHeight);
+        const fs2 = Math.max(6, Math.floor(fontSize * avail));
+        if (fs2 >= fontSize) break;
+        fontSize = fs2;
+        lineHeight = snappedLineHeight(fontSize, ch);
+        // Keep the viewport alive while fitting. Disposing it here can leave
+        // a queued refresh reading a destroyed renderer on high-DPI sources.
+        term.options.fontSize = fontSize;
+        term.options.lineHeight = lineHeight;
+      }
+      const screen = el.querySelector(".xterm-screen");
+      if (screen && screen.offsetWidth && screen.offsetHeight) {
+        if (target === "bg") {
+          screen.style.transformOrigin = "top left";
+          // Keep the oversized glyph canvas on whole CSS pixels so each
+          // repaint lands on the same raster phase in OBS/Chromium.
+          const x = Math.floor((rw - screen.offsetWidth) / 2);
+          const inkOffset = parseInt(getComputedStyle(document.documentElement)
+            .getPropertyValue('--bottom-ink-offset'), 10) || 0;
+          const y = rh - screen.offsetHeight + inkOffset;
+          screen.style.transform = "translate(" + x + "px, " + y + "px)";
+          return term;
+        }
+        const sx = rw / screen.offsetWidth, sy = rh / screen.offsetHeight;
+        // per-axis: only stretch the axis whose gap is big enough to see;
+        // leaving the other axis untouched keeps its (integer) row pitch —
+        // a sub-6% stretch resamples the texture every repaint and shimmers
+        const tx = sx > 1.06 && sx < 2.7 ? sx : 1;
+        const ty = target !== "strip" && sy > 1.06 && sy < 2.7 ? sy : 1;
+        if (tx !== 1 || ty !== 1) {
+          screen.style.transformOrigin = "top left";
+          screen.style.transform = "scale(" + tx.toFixed(4) + ", " + ty.toFixed(4) + ")";
+        }
+      }
+      return term;
+    }
+
+    function ensureTerm(target, cols, rows) {
+      const [dc, dr] = TTFX_DEFAULTS[target] || TTFX_DEFAULTS.bg;
+      cols = cols || dc; rows = rows || dr;
+      const existing = tTerms[target];
+      if (existing) {
+        if (existing.cols === cols && existing.rows === rows) return existing.term;
+        try { existing.term.dispose(); } catch (e) {}
+        delete tTerms[target];
+      }
+      const term = makeTerm(target, cols, rows);
+      if (term) {
+        tTerms[target] = { term, cols, rows };
+        if (target === 'bg') window.Overlay.emit('ttfx-grid', { cols, rows });
+      }
+      return term || null;
+    }
+
+    window.Overlay.ttfxTerms = tTerms;
+    // The former ticker target is lazy: only an explicit API effect needs it.
+    // Regular track/CTA content now belongs to the panel.
+    const grids = { ...TTFX_DEFAULTS };
+    // fallback grids only when ttfx-config never arrived for that target
+    setTimeout(() => {
+      for (const name in TTFX_DEFAULTS) if (name !== 'strip' && !tTerms[name]) ensureTerm(name);
+    }, 1200);
+
+    window.Overlay.on("ttfx-config", (d) => {
+      const targets = (d && d.targets) || {};
+      for (const name in targets) {
+        const cfg = targets[name] || {};
+        grids[name] = [cfg.cols, cfg.rows];
+        if (cfg.fps) paced.fps[name] = cfg.fps;
+        if (name !== 'strip' || tTerms[name]) ensureTerm(name, cfg.cols, cfg.rows);
+      }
+    });
+    // TTFX pipe reads can batch multiple animation frames together. Rust sends
+    // one complete frame per event; keep a short latest-frame queue and flush
+    // at the target's configured cadence so bursts do not become visual jumps.
+    const paced = { pending: {}, next: {}, fps: {}, needsStartup: {}, raf: null };
+    function schedulePaced() {
+      if (paced.raf != null) return;
+      const loop = () => {
+        paced.raf = null;
+        const now = performance.now();
+        let more = false;
+        for (const t in paced.pending) {
+          const queue = paced.pending[t];
+          if (!queue || !queue.length) continue;
+          const iv = 1000 / (paced.fps[t] || 30);
+          if (paced.next[t] == null) paced.next[t] = now + iv;
+          if (now >= paced.next[t]) {
+            if (now - paced.next[t] > iv) paced.next[t] = now + iv;  // stall resync
+            else paced.next[t] += iv;
+            const s = queue.shift();
+            const e2 = tTerms[t] || tTerms.bg;
+            if (e2) {
+              e2.term.write(s);
+              // TTFX restores the cursor once when an effect finishes.
+              if (s.includes("\x1b[?25h")) e2.term.write("\x1b[?25l");
+            }
+          }
+          if (queue.length) more = true;
+        }
+        if (more) paced.raf = requestAnimationFrame(loop);
+      };
+      paced.raf = requestAnimationFrame(loop);
+    }
+    window.Overlay.on("ttfx", (d) => {
+      const t = (d && d.target) ? d.target : "bg";
+      if (!tTerms[t] && t === 'strip') ensureTerm(t, ...grids[t]);
+      const entry = tTerms[t];
+      if (!entry || !d || !d.data) return;
+      // The first frame establishes the saved cursor used by later frames.
+      // Submit it behind the queued reset before any frames can be coalesced.
+      if (paced.needsStartup[t]) {
+        paced.needsStartup[t] = false;
+        entry.term.write(d.data);
+        if (d.data.includes("\x1b[?25h")) entry.term.write("\x1b[?25l");
+        return;
+      }
+      const queue = paced.pending[t] || (paced.pending[t] = []);
+      queue.push(d.data);
+      if (queue.length > 2) queue.splice(0, queue.length - 2);
+      schedulePaced();
+    });
+    window.Overlay.on("ttfx-reset", (d) => {
+      const t = (d && d.target) ? d.target : "bg";
+      paced.needsStartup[t] = true;
+      paced.pending[t] = [];
+      paced.next[t] = null;
+      const entry = tTerms[t];
+      // reset() runs synchronously while write() is queued. Old ANSI/text
+      // could therefore be parsed AFTER the reset and leak into the next
+      // effect. Queue RIS (full terminal reset) with the writes instead.
+      if (entry) entry.term.write("\x1bc\x1b[?25l");
+    });
+    window.Overlay.on('visibility', ({ visible }) => {
+      if (visible) return;
+      cancelAnimationFrame(paced.raf);
+      paced.raf = null;
+      paced.pending = {};
+    });
+  })();
+
+  const preview = new URLSearchParams(location.search).get('preview');
+  const radarPreview = preview === 'radar';
+  const commPreview = radarPreview || preview === 'comm';
+  const chat = window.OverlayPanel.mountChat(document.getElementById("chat-log"));
+  const faceoff = window.OverlayPanel.mountFaceoff(document.querySelector("#faceoff"), preview, new URLSearchParams(location.search).has("panel"),
+    event => audioPanel?.updateActivity({event}));
+  window.Overlay.on("chat", message => {chat.append(message);faceoff.observe(message);if(!radarPreview)audioPanel?.observeChat(message);});
+  window.Overlay.on('chat-delete', message => chat.remove(message.id));
+  window.Overlay.on('chat-clear-user', message => {chat.clearUser(message.user_id);audioPanel?.removeContact(message.user_id);});
+  window.Overlay.on('chat-clear', () => {chat.clear();if(!radarPreview)audioPanel?.clearContacts();});
+  window.Overlay.on('visibility', ({ visible }) => { chat.setVisible(visible); faceoff.setVisible(visible); });
+
+  // Alert text is rendered by the ttfx alert terminal; the DOM container just toggles.
+  window.Overlay.on("alert", () => {
+    const el = document.getElementById("alerts");
+    if (!el) return;
+    el.classList.add("show");
+    el.setAttribute("aria-hidden", "false");
+  });
+  window.Overlay.on("alert-clear", () => {
+    const el = document.getElementById("alerts");
+    if (el) { el.classList.remove("show"); el.setAttribute("aria-hidden", "true"); }
+  });
+
+  // Keep the audio level available to the overlay; the panel itself uses the
+  // full frequency bands for the spectrum view.
+  window.Overlay.audioLevel = 0;
+  const visualizer = document.getElementById("audio-visualizer");
+  const audioPanel = visualizer && window.OverlayPanel
+    ? window.OverlayPanel.mountPanel(visualizer)
+    : null;
+  // Explicit, page-local display overrides. Passing null restores live input.
+  window.updateTelemetry = data => audioPanel?.updateTelemetry(data) ?? false;
+  window.pushTwitchEvent = event => audioPanel?.pushTwitchEvent(event) ?? false;
+  function updateSpectrumGrid() {
+    const background = window.Overlay.ttfxTerms?.bg;
+    const screen = document.querySelector('#ttfx .xterm-screen');
+    if (!background || !screen) return;
+    const bounds = screen.getBoundingClientRect(), stageBounds = stage.getBoundingClientRect();
+    const scale = STAGE_W / stageBounds.width;
+    audioPanel?.updateSpectrumGrid({ left: (bounds.left - stageBounds.left) * scale,
+      width: bounds.width * scale, cols: background.cols,
+      dotFont: `${background.term.options.fontWeight} ${background.term.options.fontSize}px ${background.term.options.fontFamily}` });
+  }
+  window.Overlay.on('ttfx-grid', updateSpectrumGrid);
+  window.addEventListener('resize', () => requestAnimationFrame(updateSpectrumGrid));
+  updateSpectrumGrid();
+  let obsVisible = true;
+  function updateVisibility() {
+    const visible = !document.hidden && obsVisible;
+    window.Overlay.visible = visible;
+    audioPanel?.setVisible(visible);
+    window.Overlay.emit('visibility', { visible });
+  }
+  document.addEventListener('visibilitychange', updateVisibility);
+  window.addEventListener('obsSourceVisibleChanged', event => {
+    obsVisible = event.detail.visible;
+    updateVisibility();
+  });
+  updateVisibility();
+  const speedParams = new URLSearchParams(location.search);
+  const speedometerMode = speedParams.get('speedometer');
+  if (speedParams.get('speedometerStyle') === 'reference' && (speedometerMode === '1' || speedometerMode === 'demo')) {
+    import('./speedometer.js').then(({mountSpeedometer}) => {
+      const setVisible = mountSpeedometer(document.getElementById('vehicle-speed'), {
+        demo: speedometerMode === 'demo', metric: speedParams.get('speedUnit') === 'kmh',
+      });
+      window.Overlay.on('visibility', ({visible}) => setVisible(visible));
+      setVisible(window.Overlay.visible);
+    });
+  }
+  window.Overlay.on("audio", (d) => {
+    if (!d || typeof d.level !== "number") return;
+    window.Overlay.audioLevel = d.level;
+    if (audioPanel) audioPanel.updateAudio(d);
+  });
+
+  window.Overlay.on("raid", d => {if(!radarPreview)audioPanel?.showAlert({...d, kind: 'raid'});});
+  window.Overlay.on("hello", () => {audioPanel?.resetGoals();if(!commPreview){audioPanel?.resetActivity();audioPanel?.updateRadarStats(null);}});
+  window.Overlay.on("goals", d => audioPanel?.updateGoals(d));
+  window.Overlay.on("now-playing", d => audioPanel?.updateNowPlaying(d));
+  window.Overlay.on("takeover", d => {if(!radarPreview)audioPanel?.showAlert(d);});
+  window.Overlay.on('radar-gift', d => {if(!radarPreview)audioPanel?.updateGiftRecipient(d);});
+  const previews = [
+    {kind: 'follow', channel: 'NeonFern', name_color:'#67ecac', contact:{id:'preview-neon',role:'follower'},
+      radar_delta:{corner:'follows',before:[0,4,312],after:[1,5,312]}},
+    {kind: 'sub', channel: 'CopperCircuit', name_color:'#f5a47a', contact:{id:'preview-copper',role:'subscriber'},
+      radar_delta:{corner:'subs',before:[1,2,9],after:[2,3,9]}},
+    {kind: 'resub', channel: 'MoonRelay', amount: 6, name_color:'#b591fa', contact:{id:'preview-moon',role:'subscriber'}},
+    {kind: 'gift', channel: 'TheNightShift', amount: 10, name_color:'#ff819d', contact:{id:'preview-night',role:'gifter'}, radar_gift:'preview-batch',
+      radar_delta:{corner:'subs',before:[2,3,9],after:[12,13,9]}},
+    {kind: 'bits', channel: 'SignalFox', amount: 375, name_color:'#ffae70', contact:{id:'preview-fox',role:'cheerer'},
+      radar_delta:{corner:'bits',before:[500,1500,2450],after:[875,1875,2825]}},
+    {kind: 'redemption', channel: 'PixelMoth', reward: 'Stretch break'},
+    {kind: 'raid', channel: 'TheMidnightArcade', viewers: 42},
+  ];
+  const singleGift = {kind:'gift', channel:'CopperCircuit', amount:1, name_color:'#f5a47a',
+    contact:{id:'preview-copper',role:'gifter'}, radar_gift:'preview-single',
+    radar_delta:{corner:'subs',before:[1,2,9],after:[2,3,9]}};
+  window.Overlay.on('radar-stats', data => {
+    if(!commPreview)audioPanel?.updateRadarStats(data,Number.isFinite(data.received_at)&&Math.abs(Date.now()-data.received_at)<2500);
+  });
+  window.Overlay.on('activity', data => {if(!commPreview)audioPanel?.updateActivity(data);});
+  if(preview==='comm'){
+    audioPanel?.updateRadarStats({subs:[1,2,9],follows:[0,4,312],bits:[500,1500,2450],viewers:[12,18,23]});
+    const at=Date.now();
+    audioPanel?.updateActivity({preview:true,entries:[
+      {id:'comm-preview-follow',sequence:1,received_at:at-180000,kind:'follow',actor:'NeonFern'},
+      {id:'comm-preview-gift',sequence:2,received_at:at-120000,kind:'gift',actor:'TheNightShift',amount:5},
+      {id:'comm-preview-raid',sequence:3,received_at:at-60000,kind:'raid',actor:'MidnightArcade',amount:42},
+    ]});
+  }
+  if (radarPreview && audioPanel) {
+    const started_at = new Date(Date.now() - 40 * 60_000).toISOString();
+    const stats = {subs:[1,2,9], follows:[0,4,312], bits:[500,1500,2450], viewers:[12,18,23]};
+    let sequence = 0, step = 0, timer, joined = false;
+    const entries = [];
+    const log = (kind, actor, amount) => {
+      const id = 'radar-demo-' + ++sequence;
+      entries.push({id,sequence,received_at:Date.now(),kind,actor,amount});
+      if(entries.length > 3)entries.shift();
+      audioPanel.updateActivity({preview:true,entries:[...entries]});
+    };
+    const audience = viewer_count => {
+      audioPanel.updateInfo({status:'ok',live:true,started_at,viewer_count});
+      if (viewer_count > stats.viewers[0]) {
+        stats.viewers = stats.viewers.map(value=>Math.max(viewer_count,value));
+        audioPanel.updateRadarStats(stats,true);
+      }
+    };
+    const chatter = (id, roles = []) => audioPanel.observeChat({user_id:id,badges:roles.map(set_id=>({set_id}))});
+    chatter('demo-mod',['moderator']);
+    chatter('demo-sub',['subscriber']);
+    chatter('demo-nova');
+    chatter('demo-echo');
+    audioPanel.observeContact({contact:{id:'demo-fern',role:'follower'}});
+    audience(12);
+    audioPanel.updateRadarStats(stats);
+    log('follow','NeonFern');
+    log('gift','TheNightShift',5);
+    log('raid','MidnightArcade',12);
+
+    function advanceRadarDemo() {
+      switch (step++ % 4) {
+        case 0:
+          if(!joined) {
+            chatter('demo-drift');
+            joined=true;
+          }
+          audience(18);
+          break;
+        case 1:
+          if (!stats.follows[0]) {
+            audioPanel.observeContact({contact:{id:'demo-nova',role:'follower'}});
+            stats.follows = [1,5,313];
+            audioPanel.updateRadarStats(stats,true);
+            log('follow','Nova');
+          }
+          break;
+        case 2:
+          audioPanel.observeContact({contact:{id:'demo-mod',role:'cheerer'}});
+          stats.bits = stats.bits.map(value=>value+125);
+          audioPanel.updateRadarStats(stats,true);
+          log('bits','SignalFox',125);
+          break;
+        case 3:
+          chatter('demo-echo');
+          chatter('demo-sub',['subscriber']);
+          audience(9);
+          break;
+      }
+    }
+    const setRadarDemoVisible = ({visible}) => {
+      clearInterval(timer);
+      timer = visible ? setInterval(advanceRadarDemo,2500) : undefined;
+    };
+    window.Overlay.on('visibility',setRadarDemoVisible);
+    setRadarDemoVisible({visible:window.Overlay.visible});
+  }
+  const selected = previews.filter(p => preview === 'all' || preview === p.kind);
+  if (selected.length) setTimeout(() => {
+    if (selected.some(alert => alert.radar_gift === 'preview-batch')) {
+      const roster = ['CopperCircuit', 'NeonFern', 'LunarRelay', 'GlassComet', 'StaticFox', 'TapeOracle', 'PixelMoth', 'NightOrbit'];
+      audioPanel?.updateGiftRecipient({id:'preview-batch', recipients:roster.map((name, i) =>
+        ({id:'preview-batch-'+i, name, color:['#f5a47a','#67ecac','#b591fa','#8ae7f3'][i%4]}))});
+    }
+    selected.forEach(p => audioPanel?.showAlert(p));
+  }, 2000);
+  if (preview === 'gift-single') setTimeout(() => {
+    audioPanel?.updateGiftRecipient({id:'preview-single',recipients:[{id:'preview-recipient',name:'NeonFern',color:'#67ecac'}]});
+    audioPanel?.showAlert(singleGift);
+  }, 2000);
+  window.Overlay.on("stream-info", (d) => {if(!radarPreview)audioPanel?.updateInfo(d);});
+  window.Overlay.on("theme", (d) => {
+    if (d && d.vars) {
+      window.Overlay.setTheme(d.vars);
+      audioPanel?.updateTheme();
+    }
+  });
+
+  let es = null;
+  let media = null, mediaTimer = null, mediaReady = false;
+  const useMediaSocket = typeof WebSocket !== 'undefined';
+  function connectMedia() {
+    if (!useMediaSocket || !mediaReady || window.Overlay.visible === false || media) return;
+    clearTimeout(mediaTimer);
+    const url = new URL('/frames', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url);
+    media = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = event => {
+      if (media !== socket || window.Overlay.visible === false) return;
+      if (typeof event.data === 'string') {
+        let message; try { message = JSON.parse(event.data); } catch { return; }
+        window.Overlay.emit(message.type, message);
+      } else {
+        const packet = new Uint8Array(event.data);
+        const target = ['bg', 'strip', 'chat', 'alert'][packet[0]];
+        if (!target || packet.length < 2) return;
+        if (packet[1] & 1) window.Overlay.emit('ttfx-reset', { target });
+        if (packet.length > 2) window.Overlay.emit('ttfx', { target, data: packet.subarray(2) });
+      }
+    };
+    socket.onclose = () => {
+      if (media !== socket) return;
+      media = null;
+      if (window.Overlay.visible !== false) mediaTimer = setTimeout(connectMedia, 1000);
+    };
+  }
+  window.Overlay.on('visibility', ({ visible }) => {
+    if (visible) connectMedia();
+    else {
+      clearTimeout(mediaTimer);
+      const socket = media;
+      media = null;
+      socket?.close();
+    }
+  });
+  function connect() {
+    // Controls keep replay IDs; replaceable media has its own bounded transport.
+    es = new EventSource(useMediaSocket ? '/events?transport=websocket' : '/events');
+    es.onmessage = (ev) => {
+      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      window.Overlay.emit(msg.type, msg);
+      if (msg.type === 'ttfx-config' && !mediaReady) {
+        mediaReady = true;
+        connectMedia();
+      }
+    };
+    es.onerror = () => { /* auto-reconnect */ };
+  }
+  connect();
+
+  // debug fps
+  if (debug) {
+    const dbg = window.Overlay.debug;
+    let frames = 0, last = performance.now();
+    const log = [];
+    function pushLog(s) { log.push(s); if (log.length > 6) log.shift(); dbg.textContent = `fps ${frames} | audio ${window.Overlay.audioLevel.toFixed(3)}\\n` + log.join("\\n"); }
+    const origEmit = window.Overlay.emit.bind(window.Overlay);
+    window.Overlay.emit = (type, data) => {
+      // skip high-frequency/noisy events in the debug log (audio @20Hz, ttfx ANSI chunks)
+      if (type !== "audio" && type !== "ttfx") pushLog(type + " " + JSON.stringify(data).slice(0,60));
+      origEmit(type, data);
+    };
+    function tick() {
+      frames++;
+      const now = performance.now();
+      if (now - last >= 1000) {
+        // refresh display even without events
+        dbg.textContent = `fps ${frames} | audio ${window.Overlay.audioLevel.toFixed(3)}\\n` + log.join("\\n");
+        frames = 0; last = now;
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+
+</body>
+</html>

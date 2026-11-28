@@ -1,0 +1,7 @@
+/target
+/node_modules/
+/.playwright-mcp/
+/.twitch.local.json
+/.twitch-grant.local.json
+/.overlay-control-token.local
+/.radar-stats.local.json
