@@ -8783,130 +8783,6 @@ var OverlayPanel = (() => {
     };
   }
 
-  // web/speedometer.js
-  var KM_PER_MILE = 1.609344;
-  var DEMO = [
-    // Pull away, then reach and exceed the first road's limit.
-    [12, 35],
-    [23, 35],
-    [30, 35],
-    [35, 35],
-    [38, 35],
-    [37, 35],
-    // Turn onto a slower road, then slow down for the delivery stop.
-    [30, null],
-    [28, null],
-    [27, 25],
-    [24, 25],
-    [15, 25],
-    [7, 25],
-    [0, null],
-    [0, null],
-    [0, null],
-    [0, null],
-    [0, null],
-    [0, null],
-    // Leave the stop with no map limit, then enter a 45 mph road.
-    [10, null],
-    [18, null],
-    [24, 45],
-    [31, 45],
-    [38, 45],
-    [44, 45],
-    // Lose GPS briefly, then recover before the demo loops.
-    [null, null],
-    [null, null],
-    [26, 45],
-    [30, 45],
-    [33, 45],
-    [22, 45],
-    [12, 45]
-  ];
-  function demoSpeedometerSample(seconds) {
-    const position2 = seconds % DEMO.length;
-    const index = Math.floor(position2);
-    const [speed, limit] = DEMO[index];
-    const [next] = DEMO[(index + 1) % DEMO.length];
-    const mph = speed === null || next === null ? speed : speed + (next - speed) * (position2 - index);
-    return {
-      speed_mps: mph === null ? null : mph <= 1.7 ? 0 : mph * KM_PER_MILE / 3.6,
-      limit_kmh: limit === null ? null : limit * KM_PER_MILE
-    };
-  }
-  function speedometerReading(sample, metric, showIdle = false) {
-    if (!Number.isFinite(sample?.speed_mps) || sample.speed_mps < 0 || !showIdle && sample.speed_mps === 0) return null;
-    const divisor = metric ? 1 : KM_PER_MILE;
-    const speed = Math.round(sample.speed_mps * 3.6 / divisor);
-    const limit = Number.isFinite(sample.limit_kmh) && sample.limit_kmh > 0 ? Math.round(sample.limit_kmh / divisor) : null;
-    return { speed, limit, fill: limit ? Math.min(speed / limit, 1) : 0, atLimit: Boolean(limit && speed >= limit) };
-  }
-  function createSpeedometerMotion() {
-    const seconds = 0.24;
-    let target = null, from = 0, started = 0;
-    function fillAt(time) {
-      if (!target) return 0;
-      const progress = Math.max(0, Math.min(1, (time - started) / seconds));
-      if (progress === 1) return target.fill;
-      return from + (target.fill - from) * (1 - (1 - progress) ** 2);
-    }
-    return {
-      update(reading2, time, reduced) {
-        if (!reading2 || !target || reading2.limit !== target.limit || reduced) {
-          from = reading2?.fill ?? 0;
-          started = time;
-        } else if (reading2.fill !== target.fill) {
-          from = fillAt(time);
-          started = time;
-        }
-        target = reading2;
-      },
-      fillAt
-    };
-  }
-  function watchSpeedometer({ demo, metric, showIdle }, onReading) {
-    const render = (sample) => onReading(speedometerReading(sample, metric, showIdle));
-    let session;
-    let timer;
-    let demoElapsed = 0, demoStarted = 0;
-    let lastDemoReading = null;
-    async function poll(active) {
-      try {
-        if (demo) {
-          const sample = demoSpeedometerSample((demoElapsed + performance.now() - demoStarted) / 1e3);
-          const reading2 = speedometerReading(sample, metric, showIdle);
-          if (reading2?.speed !== lastDemoReading?.speed || reading2?.limit !== lastDemoReading?.limit) {
-            lastDemoReading = reading2;
-            onReading(reading2);
-          }
-        } else {
-          const signal = AbortSignal.any([active.signal, AbortSignal.timeout(1500)]);
-          const response = await fetch("/api/vehicle-speed", { cache: "no-store", signal });
-          if (!response.ok) throw new Error("Vehicle speed unavailable");
-          const sample = await response.json();
-          if (session === active) render(sample);
-        }
-      } catch {
-        if (session === active) render(null);
-      }
-      if (session === active) timer = setTimeout(() => poll(active), demo ? 80 : 1e3);
-    }
-    return (visible2) => {
-      if (visible2 === Boolean(session)) return;
-      if (visible2) {
-        session = new AbortController();
-        if (demo) demoStarted = performance.now();
-        poll(session);
-      } else {
-        if (demo) demoElapsed += performance.now() - demoStarted;
-        lastDemoReading = null;
-        session.abort();
-        session = null;
-        clearTimeout(timer);
-        render(null);
-      }
-    };
-  }
-
   // web/artwork/magi-radar-motion.js
   var RADAR_SPEED = 0.8;
   var RADAR_PERIOD = Math.PI * 2 / RADAR_SPEED;
@@ -9060,9 +8936,6 @@ var OverlayPanel = (() => {
     warm: "#ffb86c",
     aux: "#8ca6ff",
     hotDim: "#9b1232",
-    speedColors: ["#d4fbff", "#ffb86c", "#71acef"],
-    speedNeedle: "#79d08a",
-    speedIdle: "#ff1744",
     radarMarks: { sub: "#bd9afe", follow: "#ff8293", viewer: "#ffa18c", mod: "#ffad57", bits: "#f6dd73" }
   };
   var TAU6 = Math.PI * 2;
@@ -9104,11 +8977,6 @@ var OverlayPanel = (() => {
     const warm = [theme.amber, ansi.yellow, ansi.magenta, ansi["ansi-13"], fg].filter((color) => hexColor(color, null)).map((color) => readable(color)).find((color) => color.toLowerCase() !== ink2.toLowerCase()) ?? readable(mix6(ink2, bg, 0.24));
     const aux = readable(hexColor(ansi.green, hexColor(ansi.blue, ink2)));
     const accent = readable(hexColor(ansi.red, warm));
-    const speedColors = [
-      white,
-      readable(hexColor(ansi["ansi-6"], warm)),
-      readable(hexColor(ansi.blue, hexColor(ansi["ansi-4"], accent)))
-    ];
     return {
       bg,
       ink: ink2,
@@ -9117,9 +8985,6 @@ var OverlayPanel = (() => {
       warm,
       aux,
       accent,
-      speedColors,
-      speedNeedle: readable(hexColor(ansi["ansi-2"], aux)),
-      speedIdle: readable(hexColor(ansi["ansi-1"], accent)),
       grid: mix6(bg, ink2, 0.29),
       edge: mix6(bg, hexColor(theme.border, ink2), 0.66),
       chassis: mix6(bg, hexColor(theme.surface, bg), 0.52),
@@ -9354,105 +9219,6 @@ var OverlayPanel = (() => {
     threads.forEach((value, i) => {
       if (Number.isFinite(value)) path2(mesh.map((row2) => row2[i]), secondary);
     });
-  }
-  function speedDot(d, x, y, color, strength = 1) {
-    y = Math.max(4, y);
-    d.circle(x, y, 7 + 4 * (strength - 1), mix6(d.bg, color, 0.2 * strength), true);
-    d.circle(x, y, 4.5 + 2 * (strength - 1), mix6(d.bg, color, 0.5 * strength), true);
-    d.circle(x, y, 2.6, color, true);
-  }
-  function movingSpeedTrail(d, head, left, top, color) {
-    const length = 66;
-    const start = Math.max(left, head - length);
-    for (let i = 1; i <= 12; i++) {
-      const x0 = start + (head - start) * (i - 1) / 12;
-      const x1 = start + (head - start) * i / 12;
-      const level = 1 - (head - (x0 + x1) / 2) / length;
-      const segment = [[x0, top(x0)], [x1, top(x1)]];
-      const opacity = Math.round(180 * level).toString(16).padStart(2, "0");
-      const halo = Math.round(53 * level).toString(16).padStart(2, "0");
-      d.path(segment, color + halo, 5);
-      d.path(segment, color + opacity, 1.5);
-    }
-  }
-  function idleSpeedSweep(d, age, left, right, bottom, top, count, step) {
-    const travel = 1.65, trail = 0.39, pause = 0.72;
-    const elapsed = age % (travel + trail + pause);
-    if (elapsed >= travel + trail) return;
-    const { bg, speedIdle: color, path: path2 } = d;
-    const width = right - left;
-    const tailLength = width * trail / travel;
-    const head = left + width * elapsed / travel;
-    const start = Math.max(left, head - tailLength), end = Math.min(head, right);
-    for (let i = 0; i < count; i++) {
-      const x = Math.round(left + i * step);
-      for (const side of [x, Math.round(left + (i + 1) * step) - 3]) {
-        const approach = 1 - (side - head) / 31;
-        if (approach <= 0 || approach >= 1) continue;
-        const y = bottom + (top(side) - bottom) * approach;
-        path2([[side, Math.min(bottom, y + 9)], [side, y]], mix6(bg, color, 0.25 + 0.45 * approach));
-      }
-    }
-    for (let i = 1; i <= 12; i++) {
-      const x0 = start + (end - start) * (i - 1) / 12, x1 = start + (end - start) * i / 12;
-      const level = 1 - (head - (x0 + x1) / 2) / tailLength;
-      path2([[x0, top(x0)], [x1, top(x1)]], mix6(bg, color, 0.78 * level), 2);
-    }
-    if (head <= right) speedDot(d, head, top(head), color);
-  }
-  function magiVehicleSpeed(d, reading2, shownFill = reading2.fill, idleAge = null, peakAge = null) {
-    const { w, h, bg, secondary, speedColors: colors, speedNeedle, path: path2, label: label2, glow: glow2 } = d;
-    const count = 24;
-    const progress = shownFill * count;
-    const lit = Math.floor(progress);
-    const left = 13, right = w - 13;
-    const step = (right - left) / count;
-    const fills = colors.map((color) => mix6(bg, color, 0.68));
-    const needleFill = mix6(bg, speedNeedle, 0.85);
-    const band = (index) => index === count - 1 ? 2 : index >= 18 ? 1 : 0;
-    const bottom = h - 13;
-    const top = (x) => {
-      const phase2 = clamp10(((x - left) / (right - left) - 0.35) / 0.57, 0, 1);
-      return bottom - 7 - (bottom - 9) * phase2 * phase2 * (3 - 2 * phase2);
-    };
-    if (reading2.atLimit) glow2(
-      colors[2] + "b3",
-      9,
-      () => label2("TOTALLY NOT OVER", left, 31, 17, colors[2], true)
-    );
-    label2(reading2.limit ?? "\u2014", 187, 31, 21, secondary, true);
-    const speedColor = colors[band(Math.floor(reading2.fill * count) - 1)];
-    const speedText = String(reading2.speed);
-    label2(speedText, left - 3, h - 56, 112, speedColor, true, "left", 145);
-    label2(reading2.unit, left, h - 29, 21, speedColor, true);
-    if (idleAge !== null) {
-      idleSpeedSweep(d, idleAge, left, right, bottom, top, count, step);
-      return;
-    }
-    let previousTip, dot;
-    const last = Math.ceil(progress) - 1;
-    for (let i = 0; i <= last; i++) {
-      const x = Math.round(left + i * step), end = Math.round(left + (i + 1) * step) - 3;
-      const startTop = top(x), endTop = top(end);
-      const tier = band(i);
-      const fraction2 = clamp10(progress - i, 0, 1);
-      const needle = i === lit - 1;
-      const startTip = [x, bottom - (bottom - startTop) * fraction2];
-      const endTip = [end, bottom - (bottom - endTop) * fraction2];
-      path2([startTip, endTip, [end, bottom], [x, bottom]], needle ? needleFill : fills[tier], 1, true);
-      path2([startTip, endTip], needle ? speedNeedle : colors[tier], 2);
-      if (fraction2 === 1) {
-        if (previousTip) path2([previousTip, startTip], mix6(bg, colors[tier], 0.58));
-        previousTip = endTip;
-      }
-      if (needle) dot = [(x + end) / 2, (startTip[1] + endTip[1]) / 2, colors[tier]];
-    }
-    if (dot) {
-      const [x, y, color] = dot;
-      movingSpeedTrail(d, x, left, top, color);
-      const strength = lit === count ? 1.55 + (peakAge === null ? 0 : 0.4 * Math.max(0, 1 - peakAge / 0.35)) : 1;
-      speedDot(d, x, y, color, strength);
-    }
   }
   function magiMemory(d, data, t) {
     const { w, h, white, ink: ink2, secondary, grid, accent, aux, warm, bg, rect, label: label2, path: path2, circle } = d;
@@ -10080,8 +9846,6 @@ var OverlayPanel = (() => {
     let audioAt = -Infinity, audioPending = false;
     let received = null, transmission = null, flashUntil = -Infinity, rxUntil = -Infinity;
     const radarMotion = createRadarMotion();
-    const speedMotion = createSpeedometerMotion();
-    let speedIdleSince, speedPeakSince;
     let radarSnapshot;
     frame.radarSnapshot = () => radarSnapshot;
     let lastWidth, lastHeight;
@@ -10104,7 +9868,6 @@ var OverlayPanel = (() => {
       audioPending = true;
     };
     frame.update = (next) => {
-      speedMotion.update(next.vehicleSpeed, previous, next.reduced);
       state = next;
       data = instruments(state);
       const key = JSON.stringify(state.theme);
@@ -10168,11 +9931,6 @@ var OverlayPanel = (() => {
       const reduced = Boolean(state.reduced), elapsed = Math.max(0, Math.min(0.1, time - previous));
       previous = time;
       const t = reduced ? 0 : time;
-      if (state.vehicleSpeed?.speed === 0 && !reduced) speedIdleSince ??= time;
-      else speedIdleSince = void 0;
-      const shownSpeedFill = speedMotion.fillAt(time);
-      if (shownSpeedFill === 1 && !reduced) speedPeakSince ??= time;
-      else speedPeakSince = void 0;
       const playing = track.status === "playing", idle = track.status === "paused" || track.status === "stopped";
       const now = state.stream?.now_ms ?? Date.now();
       if (idle) idleSince ??= now;
@@ -10206,13 +9964,7 @@ var OverlayPanel = (() => {
       const painters = [
         (d) => magiPower(d, data.power),
         (d) => magiCompute(d, data.compute, t),
-        (d) => state.vehicleSpeed ? magiVehicleSpeed(
-          d,
-          state.vehicleSpeed,
-          shownSpeedFill,
-          speedIdleSince === void 0 ? null : time - speedIdleSince,
-          speedPeakSince === void 0 ? null : time - speedPeakSince
-        ) : magiMemory(d, data.memory, t),
+        (d) => magiMemory(d, data.memory),
         (d) => magiAudio(d, {
           ...track,
           transport,
@@ -19082,14 +18834,6 @@ var OverlayPanel = (() => {
     const activityFeed = createActivityFeed();
     let manualTelemetry = null, manualActivity = null;
     let telemetryDashboard = false;
-    const speedMode = params.get("speedometer");
-    const speedDemo = speedMode === "demo";
-    const speedMetric = params.get("speedUnit") === "kmh";
-    let vehicleSpeed = null;
-    const watchVehicleSpeed = params.get("speedometerStyle") !== "reference" && (speedMode === "1" || speedDemo) ? watchSpeedometer({ demo: speedDemo, metric: speedMetric, showIdle: true }, (reading2) => {
-      vehicleSpeed = reading2 && { ...reading2, unit: speedMetric ? "KM/H" : "MPH" };
-      if (sceneOptions.skin === "cockpit" && consoleVisible()) updateSystemState(manualTelemetry || systemState || { status: "warming" });
-    }) : null;
     const artMoves = () => !lastScene?.meta.static || isConsoleSkin(sceneOptions.skin);
     const consoleVisible = () => isConsoleSkin(sceneOptions.skin) && art?.isConnected && !suspended && !active;
     function consoleMedia(media) {
@@ -19139,7 +18883,6 @@ var OverlayPanel = (() => {
         settledRadarKeys: settled,
         activity: { ...(manualActivity || activityFeed).snapshot(), received },
         reduced: reducedMotion.matches,
-        ...sceneOptions.skin === "cockpit" && watchVehicleSpeed ? { vehicleSpeed } : {},
         ...isConsoleSkin(sceneOptions.skin) ? { deck: { ...deckState(), ...manualTelemetry?.deck, transport: sceneOptions.transport } } : {}
       };
       if (worker) worker.postMessage({ state: themed });
@@ -19155,7 +18898,6 @@ var OverlayPanel = (() => {
     });
     function monitorInterest() {
       systemMonitor.setActive(Boolean(!manualTelemetry && lastScene?.meta.telemetry && art?.isConnected && (currentMode === "art" || telemetryDashboard) && !suspended && !active));
-      watchVehicleSpeed?.(sceneOptions.skin === "cockpit" && Boolean(consoleVisible()));
       if (manualTelemetry && lastScene?.meta.telemetry && art?.isConnected && !suspended && !active) updateSystemState();
     }
     function hideArt(returnPrepared = false) {
@@ -19170,7 +18912,6 @@ var OverlayPanel = (() => {
       artPlayer = null;
       art?.remove();
       art = null;
-      watchVehicleSpeed?.(false);
       prepared = false;
       artSlot = -1;
       radarPulsePending = false;
@@ -19517,7 +19258,6 @@ var OverlayPanel = (() => {
       }
       active = { ...data, start: performance.now() };
       systemMonitor.setActive(false);
-      watchVehicleSpeed?.(false);
       if (gap) gap.dirty = true;
       canvas.style.visibility = "";
       panelClip(0);

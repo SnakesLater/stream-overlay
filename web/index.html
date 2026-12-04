@@ -104,56 +104,6 @@ body.debug #debug { display: block; }
   opacity: 0; visibility: hidden; pointer-events: none;
   transition: opacity .2s ease, visibility .2s; }
 #alerts.show { opacity: 1; visibility: visible; pointer-events: auto; }
-@font-face {
-  font-family: Orbitron;
-  src: url("speedometer-orbitron.ttf") format("truetype");
-  font-weight: 400 900;
-  font-display: swap;
-}
-#vehicle-speed {
-  position: absolute; top: 40px; left: 40px; z-index: 2; width: 400px; height: 223px;
-  pointer-events: none; font: 600 16px/1 Orbitron, monospace;
-  font-variant-numeric: tabular-nums; color: #48c5e3;
-}
-#vehicle-speed[hidden], #vehicle-speed [hidden] { display: none; }
-.vehicle-speed-frame {
-  position: absolute; inset: 7.15% 5% 7.15%;
-  border: 2px solid #1a3c49; border-radius: 8px;
-  background: radial-gradient(ellipse at 27% 48%, #16404d, #091b23 65%, #071117);
-  box-shadow: 0 0 16px #02151b;
-}
-.vehicle-speed-art {
-  position: absolute; inset: 0;
-  background: repeating-linear-gradient(90deg, transparent 0 3px, #071117 3px 5px),
-    linear-gradient(90deg, #37bfdc 30%, #72d4d0 65%, #ef814f 85%);
-}
-.vehicle-speed-headline {
-  position: absolute; left: 8%; top: 11.5%; color: #8fc2ca;
-  font-size: 12px; letter-spacing: .14em; opacity: .6;
-}
-#vehicle-speed.at-limit .vehicle-speed-headline { color: #ef9a72; opacity: 1; }
-#vehicle-speed-limit {
-  position: absolute; top: 11.8%; left: 62.7%; font-size: 20px; color: #25a8cc;
-}
-.vehicle-speed-track {
-  position: absolute; inset: 0; mix-blend-mode: screen;
-  clip-path: polygon(8.3% 84.4%, 34% 84.4%, 50% 84.4%, 54% 82.5%, 58% 78%,
-    61% 71%, 64% 61%, 67% 51%, 70% 40%, 73% 29%, 76% 20%, 79% 14%,
-    82% 11.8%, 92% 11.8%, 92% 89.6%, 8.3% 89.6%);
-}
-.vehicle-speed-track > .vehicle-speed-art { opacity: .20; }
-.vehicle-speed-track .vehicle-speed-fill { opacity: 1; clip-path: inset(0 var(--speed-unfilled, 91.7%) 0 0); }
-.vehicle-speed-values { position: absolute; left: 8%; top: 15%; white-space: nowrap; }
-#vehicle-speed-value {
-  display: block; font-size: 176px; font-weight: 900; letter-spacing: -.045em;
-  line-height: .84; transform: scaleX(.73); transform-origin: left;
-  text-shadow: 0 0 17px #20bed175;
-}
-#vehicle-speed-value.three-digits { font-size: 118px; padding-top: 49px; }
-#vehicle-speed-unit { display: block; margin-top: 0; font-size: 10px; text-transform: uppercase; }
-#vehicle-speed.at-limit .vehicle-speed-values { color: #ff463b; }
-#vehicle-speed.at-limit #vehicle-speed-value { text-shadow: 0 0 16px #ff45378a; }
-.vehicle-speed-demo { position: absolute; bottom: 8.3%; left: 46%; font-size: 7px; color: #82a7ad; }
 </style>
 <link rel="stylesheet" href="xterm.css">
 <script src="xterm.min.js"></script>
@@ -165,20 +115,6 @@ body.debug #debug { display: block; }
   <div id="camera" class="region" role="region" aria-label="Camera video">
     <video id="camera-video" autoplay muted playsinline></video>
   </div>
-  <section id="vehicle-speed" aria-label="Vehicle speed" hidden>
-    <div class="vehicle-speed-frame" aria-hidden="true"></div>
-    <span class="vehicle-speed-headline" aria-hidden="true">SPEED MONITOR</span>
-    <strong id="vehicle-speed-limit" aria-label="Unknown speed limit">—</strong>
-    <div class="vehicle-speed-track" aria-hidden="true">
-      <div class="vehicle-speed-art"></div>
-      <div class="vehicle-speed-art vehicle-speed-fill"></div>
-    </div>
-    <div class="vehicle-speed-values">
-      <strong id="vehicle-speed-value"></strong>
-      <span id="vehicle-speed-unit">mph</span>
-    </div>
-    <span class="vehicle-speed-demo" hidden>DEMO</span>
-  </section>
   <section id="chat" class="region" aria-label="Chat">
     <div id="chat-head"><div id="ttfx-chat"></div></div>
     <div id="chat-log"></div>
@@ -557,17 +493,6 @@ body.debug #debug { display: block; }
     updateVisibility();
   });
   updateVisibility();
-  const speedParams = new URLSearchParams(location.search);
-  const speedometerMode = speedParams.get('speedometer');
-  if (speedParams.get('speedometerStyle') === 'reference' && (speedometerMode === '1' || speedometerMode === 'demo')) {
-    import('./speedometer.js').then(({mountSpeedometer}) => {
-      const setVisible = mountSpeedometer(document.getElementById('vehicle-speed'), {
-        demo: speedometerMode === 'demo', metric: speedParams.get('speedUnit') === 'kmh',
-      });
-      window.Overlay.on('visibility', ({visible}) => setVisible(visible));
-      setVisible(window.Overlay.visible);
-    });
-  }
   window.Overlay.on("audio", (d) => {
     if (!d || typeof d.level !== "number") return;
     window.Overlay.audioLevel = d.level;

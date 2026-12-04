@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 — Public snapshot refresh
+
+- Add README previews and expand upstream artwork, terminal and tool credits.
+- Remove the optional vehicle GPS integration from the public build.
+
 ## 2026-11-19 — Lagrang3 five-module cassette console
 
 - Implement the approved gunmetal/phosphor console in the existing 1854×206

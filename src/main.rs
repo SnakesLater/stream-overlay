@@ -35,7 +35,6 @@ mod system;
 mod nvidia;
 mod storage;
 mod network;
-mod vehicle_speed;
 
 #[derive(Clone)]
 struct Alert {
@@ -60,7 +59,6 @@ struct AppState {
     now_playing: Arc<Mutex<now_playing::Track>>,
     system: Arc<Mutex<system::Sampler>>,
     network_probe: Arc<network::Probe>,
-    vehicle_speed: Option<Arc<vehicle_speed::Tracker>>,
 }
 
 /// Per-target serialization: only runs aiming at the same terminal need to wait
@@ -228,7 +226,6 @@ async fn main() {
         now_playing: now_playing.clone(),
         system: system::shared(),
         network_probe: Arc::new(network::Probe::default()),
-        vehicle_speed: vehicle_speed::start(),
         tx: tx.clone(),
         alerts: alerts.clone(),
         locks: ttfx_locks.clone(),
@@ -481,7 +478,6 @@ async fn main() {
         .route("/auth/twitch/status", get(twitch_alerts::status))
         .route("/api/health", get(health))
         .route("/api/system", get(system::endpoint))
-        .route("/api/vehicle-speed", get(vehicle_speed::endpoint))
         .route("/events", get(media::events))
         .route("/frames", get(media::frames))
         .fallback(static_handler)

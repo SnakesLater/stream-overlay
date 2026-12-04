@@ -1,8 +1,7 @@
 # Documentation map
 
 Start with [installation and Twitch setup](../README.md), [platform setup
-and performance](platforms.md), [views and controls](usage.md), or the
-[optional GPS speedometer](speedometer.md). See [local control](local-control.md)
+and performance](platforms.md), and [views and controls](usage.md). See [local control](local-control.md)
 for the authenticated API.
 
 ## Development notes

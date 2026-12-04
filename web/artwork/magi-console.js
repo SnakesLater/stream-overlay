@@ -1,12 +1,11 @@
 import { travelTime } from '../ally-radar.js';
 import { radarRole } from '../radar-contacts.js';
-import { createSpeedometerMotion } from '../speedometer.js';
 import { createRadarMotion } from './magi-radar-motion.js';
 import { batteryFlow, clamp, valid } from './console-model.js';
 import { clean } from './console-graphics.js';
 import {
   MAGI_PALETTE, magiTheme, magiInstrument,
-  magiPower, magiCompute, magiMemory, magiVehicleSpeed, magiAudio, magiTactical,
+  magiPower, magiCompute, magiMemory, magiAudio, magiTactical,
 } from './magi-instruments.js';
 
 const WIDTH = 1920;
@@ -65,8 +64,6 @@ export default function magiConsole({transport = 'disc', theme} = {}) {
   let audioAt = -Infinity, audioPending = false;
   let received = null, transmission = null, flashUntil = -Infinity, rxUntil = -Infinity;
   const radarMotion = createRadarMotion();
-  const speedMotion = createSpeedometerMotion();
-  let speedIdleSince, speedPeakSince;
   let radarSnapshot;
   frame.radarSnapshot = () => radarSnapshot;
   let lastWidth, lastHeight;
@@ -91,7 +88,6 @@ export default function magiConsole({transport = 'disc', theme} = {}) {
   };
 
   frame.update = next => {
-    speedMotion.update(next.vehicleSpeed, previous, next.reduced);
     state = next;
     data = instruments(state);
     const key = JSON.stringify(state.theme);
@@ -149,11 +145,6 @@ export default function magiConsole({transport = 'disc', theme} = {}) {
     const reduced = Boolean(state.reduced), elapsed = Math.max(0, Math.min(.1, time - previous));
     previous = time;
     const t = reduced ? 0 : time;
-    if (state.vehicleSpeed?.speed === 0 && !reduced) speedIdleSince ??= time;
-    else speedIdleSince = undefined;
-    const shownSpeedFill = speedMotion.fillAt(time);
-    if (shownSpeedFill === 1 && !reduced) speedPeakSince ??= time;
-    else speedPeakSince = undefined;
     const playing = track.status === 'playing', idle = track.status === 'paused' || track.status === 'stopped';
     const now = state.stream?.now_ms ?? Date.now();
     if (idle) idleSince ??= now;
@@ -185,11 +176,7 @@ export default function magiConsole({transport = 'disc', theme} = {}) {
     const painters = [
       d => magiPower(d, data.power),
       d => magiCompute(d, data.compute, t),
-      d => state.vehicleSpeed
-        ? magiVehicleSpeed(d, state.vehicleSpeed, shownSpeedFill,
-          speedIdleSince === undefined ? null : time - speedIdleSince,
-          speedPeakSince === undefined ? null : time - speedPeakSince)
-        : magiMemory(d, data.memory, t),
+      d => magiMemory(d, data.memory),
       d => magiAudio(d, {
         ...track, transport, artist: track.artist || '', playing, spectrum, phase, trackTime, reduced, idleMix,
         uptime: state.stream ? travelTime(state.stream, now) : '—', clock: lastClock,
