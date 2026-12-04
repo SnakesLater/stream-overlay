@@ -16,7 +16,6 @@ import { loungePlan, LOUNGE_COOLDOWN } from './artwork/lounge-dialogue.js';
 import { viewerSnapshot } from './ally-radar.js';
 import { createRadarContacts, radarRole } from './radar-contacts.js';
 import { magiInstrument, magiTheme, magiRadarCloseup, radarMark, radarPulsePlan, giftTunnelPlan, RADAR_ROLE_BEAT_MS, RADAR_CHEER_FADE_MS } from './artwork/magi-instruments.js';
-import { watchSpeedometer } from './speedometer.js';
 import { createActivityFeed } from './activity-feed.js';
 export { mountFaceoff } from './emote-faceoff.js';
 export { mountChat } from './chat-renderer.js';
@@ -217,15 +216,6 @@ export function mountPanel(canvas) {
   const activityFeed=createActivityFeed();
   let manualTelemetry=null,manualActivity=null;
   let telemetryDashboard=false;
-  const speedMode = params.get('speedometer');
-  const speedDemo = speedMode === 'demo';
-  const speedMetric = params.get('speedUnit') === 'kmh';
-  let vehicleSpeed = null;
-  const watchVehicleSpeed = params.get('speedometerStyle') !== 'reference' && (speedMode === '1' || speedDemo)
-    ? watchSpeedometer({demo: speedDemo, metric: speedMetric, showIdle: true}, reading => {
-      vehicleSpeed = reading && {...reading, unit: speedMetric ? 'KM/H' : 'MPH'};
-      if (sceneOptions.skin === 'cockpit' && consoleVisible()) updateSystemState(manualTelemetry || systemState || {status:'warming'});
-    }) : null;
   const artMoves=()=>!lastScene?.meta.static||isConsoleSkin(sceneOptions.skin);
   const consoleVisible=()=>isConsoleSkin(sceneOptions.skin)&&art?.isConnected&&!suspended&&!active;
   function consoleMedia(media){
@@ -257,7 +247,6 @@ export function mountPanel(canvas) {
     if(radarChanged)radarPulsePending=false;
     const settled = sceneOptions.skin === 'cockpit' && !active ? [...settledRadarKeys] : [];
     const themed = { ...state, theme: colors, stream: streamTelemetry(), radarChanged, settledRadarKeys: settled, activity: {...(manualActivity||activityFeed).snapshot(),received}, reduced: reducedMotion.matches,
-      ...(sceneOptions.skin === 'cockpit' && watchVehicleSpeed ? {vehicleSpeed} : {}),
       ...(isConsoleSkin(sceneOptions.skin)?{deck:{...deckState(),...manualTelemetry?.deck,transport:sceneOptions.transport}}: {}) };
     if (worker) worker.postMessage({ state: themed }); else artPlayer?.update?.(themed);
     if (settled.length) settledRadarKeys.clear();
@@ -268,7 +257,6 @@ export function mountPanel(canvas) {
   const systemMonitor = createSystemMonitor(state => { systemState = state; updateSystemState(state); });
   function monitorInterest() {
     systemMonitor.setActive(Boolean(!manualTelemetry&&lastScene?.meta.telemetry && art?.isConnected && (currentMode === 'art'||telemetryDashboard) && !suspended && !active));
-    watchVehicleSpeed?.(sceneOptions.skin === 'cockpit' && Boolean(consoleVisible()));
     if(manualTelemetry&&lastScene?.meta.telemetry&&art?.isConnected&&!suspended&&!active)updateSystemState();
   }
   function hideArt(returnPrepared = false) {
@@ -285,7 +273,6 @@ export function mountPanel(canvas) {
     artPlayer = null;
     art?.remove();
     art = null;
-    watchVehicleSpeed?.(false);
     prepared = false;
     artSlot = -1;
     radarPulsePending=false;
@@ -603,7 +590,6 @@ export function mountPanel(canvas) {
     if (active || suspended) { pending.push(data); return; }
     active = { ...data, start: performance.now() };
     systemMonitor.setActive(false);
-    watchVehicleSpeed?.(false);
     if (gap) gap.dirty = true;
     canvas.style.visibility = '';
     panelClip(0);

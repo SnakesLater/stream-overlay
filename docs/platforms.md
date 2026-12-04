@@ -135,7 +135,6 @@ For a low-end test, start with `TTFX_AMBIENT=0`, keep the 1920×1080 layout,
 and set the OBS source and output to 30 FPS where appropriate. Use a clock or
 quote pin first, then test an animated scene, spectrum and alert while
 recording under a representative workload. Check OBS Stats for rendering and
-encoding lag. Reduced motion also limits decorative activity. Leave optional
-GPS/map services off unless you need them. The browser is the largest measured
+encoding lag. Reduced motion also limits decorative activity. The browser is the largest measured
 part of the example, so compare acceleration and scene choices before
 changing the server.

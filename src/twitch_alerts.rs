@@ -569,7 +569,6 @@ mod tests {
         AppState {
             system: crate::system::shared(),
             network_probe: Arc::new(crate::network::Probe::default()),
-            vehicle_speed: None,
             control_token: String::new(),
             effect_slots: std::array::from_fn(|_| Arc::new(tokio::sync::Semaphore::new(1))),
             goals: Default::default(),

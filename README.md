@@ -5,6 +5,10 @@ stream metadata and alerts to a browser overlay with terminal effects, rotating
 ASCII and pixel-art scenes, goals, and a desktop-audio spectrum. The MAGI
 cockpit combines a chat radar, event log and optional system telemetry.
 
+![Simulated MAGI cockpit with battery, compute, storage, cassette, activity, and radar panels](docs/screenshots/magi-simulation.png)
+
+*MAGI Theme Deck with simulated hardware, track metadata, and Twitch activity.*
+
 ## Quick start on Linux
 
 Install a current stable Rust toolchain, a C toolchain, pkg-config and OpenSSL
@@ -20,6 +24,8 @@ Open [the overlay](http://127.0.0.1:8787/) at **1920×1080**. Try a
 [MAGI radar demo](http://127.0.0.1:8787/?panel=dashboard&message=cockpit&preview=radar&sound=off),
 or the [chat emote faceoff replay](http://127.0.0.1:8787/?preview=faceoff).
 Previews work without Twitch credentials and leave live goal totals alone.
+
+![A fictional follower alert takes over the bottom strip](docs/screenshots/follow-alert.png)
 
 Use a 1920×1080 Browser Source when available in your OBS build, or capture a
 regular browser window at 100% zoom. The Browser Source path needs local
@@ -70,7 +76,6 @@ for authenticated preview requests.
 ## Explore and configure
 
 - [View pins, layout options, alerts and chat emote faceoffs](docs/usage.md)
-- [Optional phone or USB GPS speedometer and local speed-limit lookup](docs/speedometer.md)
 - [Linux distros, Windows, OBS and performance](docs/platforms.md)
 - [Local control API](docs/local-control.md)
 - [Changelog](CHANGELOG.md) and [development notes](docs/README.md)
@@ -96,5 +101,10 @@ The frontend build regenerates both overlay bundles and both standalone HTML
 demos. Rebuild the release server to serve new assets. Cargo can use
 `--offline` when its locked dependencies are cached.
 
-[Third-party notices](THIRD_PARTY_NOTICES.md) cover bundled components.
+## Credits
+
+The overlay’s animated artwork builds on bas3line’s ascii.rest. The terminal
+uses xterm.js. Optional terminal effects come from the ttfx team’s Rust port
+of TerminalTextEffects by ChrisBuilds. See [credits and third-party notices](THIRD_PARTY_NOTICES.md)
+for upstream creators, licenses, and tools.
 The original overlay code is available under the [MIT License](LICENSE).

@@ -2,24 +2,6 @@
 
 final result: passed
 
-## Delivery speedometer reference — 2026-11-28
-
-final result: passed
-
-Compared the supplied artwork and the 400×223 gauge crop from the 1920×1080
-cockpit preview side by side. The first pass let the digits crowd the start
-of the curve and showed a rectangular glow behind the headline. Narrowed
-the digits, raised their baseline area, and adjusted the headline blend.
-The revised crop shows clear separation between the digits and the curve.
-
-The headline and bar artwork use the supplied image, cropped in place. The
-live digits and limit use local Orbitron, with different numeral shapes from
-the source and a small MPH caption for the requested color change. The dark
-frame, cyan and red-orange palette, label placement and rising bar profile
-track the reference. Verified the dim and illuminated headline, red speed
-and MPH at equality and above, the unknown limit and parked states, and the
-scenic panel with and without its worker.
-
 ## Current five-module console pass — 2026-11-19
 
 The user approved the fuller physical console adaptation within the existing

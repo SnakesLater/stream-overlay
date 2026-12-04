@@ -5,9 +5,6 @@ See [setup](../README.md), [platform compatibility](platforms.md), and
 
 ## Current feature additions
 
-- The MAGI cockpit has an optional [GPS speedometer](speedometer.md) for
-  direct NMEA over TCP or local gpsd, with optional local Valhalla speed
-  limits. The demo needs only the overlay server.
 - Twitch chat supports [emote faceoffs](usage.md#chat-emote-faceoff) with
   live emote voting, canyon and ASCII styles, and a local replay.
 - An explicit `OVERLAY_THEME_FILE` accepts a TOML palette on any distro.

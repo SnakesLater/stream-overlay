@@ -19,7 +19,6 @@ Start the local server, then append a query to `http://127.0.0.1:8787/`.
 | Marquee variant | `?panel=marquee&message=listening` (also `category`, `title`, `cta`) |
 | Dashboard sign | `?panel=dashboard&message=category` or `title` (also `summary`, `wide`) |
 | Background only | `?panel=background` |
-| Delivery speedometer | `?panel=dashboard&message=cockpit&speedometer=1` with local GPS, or `speedometer=demo` for a simulated drive |
 | Color TV wall | `?panel=art&scene=tv-wall&artSeed=0` (also `tv-static`) |
 | Mecha hardware dashboard | `?panel=art&scene=gauge` (also `system-monitor`) |
 | Occasional hardware dashboard | `?panel=dashboard&message=hardware` |

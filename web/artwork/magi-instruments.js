@@ -5,9 +5,6 @@ export const MAGI_PALETTE = {
   bg: '#06090e', ink: '#00e5ff', secondary: '#71acef', accent: '#ff1744',
   grid: '#004466', white: '#d4fbff', edge: '#006582', chassis: '#121517',
   warm: '#ffb86c', aux: '#8ca6ff', hotDim: '#9b1232',
-  speedColors: ['#d4fbff', '#ffb86c', '#71acef'],
-  speedNeedle: '#79d08a',
-  speedIdle: '#ff1744',
   radarMarks: {sub: '#bd9afe', follow: '#ff8293', viewer: '#ffa18c', mod: '#ffad57', bits: '#f6dd73'},
 };
 
@@ -56,14 +53,8 @@ export function magiTheme(theme) {
     ?? readable(mix(ink, bg, .24));
   const aux = readable(hexColor(ansi.green, hexColor(ansi.blue, ink)));
   const accent = readable(hexColor(ansi.red, warm));
-  const speedColors = [
-    white,
-    readable(hexColor(ansi['ansi-6'], warm)),
-    readable(hexColor(ansi.blue, hexColor(ansi['ansi-4'], accent))),
-  ];
   return {
     bg, ink, white, secondary, warm, aux, accent,
-    speedColors, speedNeedle: readable(hexColor(ansi['ansi-2'], aux)), speedIdle: readable(hexColor(ansi['ansi-1'], accent)),
     grid: mix(bg, ink, .29),
     edge: mix(bg, hexColor(theme.border, ink), .66),
     chassis: mix(bg, hexColor(theme.surface, bg), .52),
@@ -314,109 +305,6 @@ export function magiCompute(d, data, t) {
   threads.forEach((value, i) => {
     if (Number.isFinite(value)) path(mesh.map(row => row[i]), secondary);
   });
-}
-
-function speedDot(d, x, y, color, strength = 1) {
-  y = Math.max(4, y);
-  d.circle(x, y, 7 + 4 * (strength - 1), mix(d.bg, color, .20 * strength), true);
-  d.circle(x, y, 4.5 + 2 * (strength - 1), mix(d.bg, color, .50 * strength), true);
-  d.circle(x, y, 2.6, color, true);
-}
-
-function movingSpeedTrail(d, head, left, top, color) {
-  const length = 66;
-  const start = Math.max(left, head - length);
-  for (let i = 1; i <= 12; i++) {
-    const x0 = start + (head - start) * (i - 1) / 12;
-    const x1 = start + (head - start) * i / 12;
-    const level = 1 - (head - (x0 + x1) / 2) / length;
-    const segment = [[x0, top(x0)], [x1, top(x1)]];
-    const opacity = Math.round(180 * level).toString(16).padStart(2, '0');
-    const halo = Math.round(53 * level).toString(16).padStart(2, '0');
-    d.path(segment, color + halo, 5);
-    d.path(segment, color + opacity, 1.5);
-  }
-}
-
-function idleSpeedSweep(d, age, left, right, bottom, top, count, step) {
-  const travel = 1.65, trail = .39, pause = .72;
-  const elapsed = age % (travel + trail + pause);
-  if (elapsed >= travel + trail) return;
-  const {bg, speedIdle: color, path} = d;
-  const width = right - left;
-  const tailLength = width * trail / travel;
-  const head = left + width * elapsed / travel;
-  const start = Math.max(left, head - tailLength), end = Math.min(head, right);
-  for (let i = 0; i < count; i++) {
-    const x = Math.round(left + i * step);
-    for (const side of [x, Math.round(left + (i + 1) * step) - 3]) {
-      const approach = 1 - (side - head) / 31;
-      if (approach <= 0 || approach >= 1) continue;
-      const y = bottom + (top(side) - bottom) * approach;
-      path([[side, Math.min(bottom, y + 9)], [side, y]], mix(bg, color, .25 + .45 * approach));
-    }
-  }
-  for (let i = 1; i <= 12; i++) {
-    const x0 = start + (end - start) * (i - 1) / 12, x1 = start + (end - start) * i / 12;
-    const level = 1 - (head - (x0 + x1) / 2) / tailLength;
-    path([[x0, top(x0)], [x1, top(x1)]], mix(bg, color, .78 * level), 2);
-  }
-  if (head <= right) speedDot(d, head, top(head), color);
-}
-
-export function magiVehicleSpeed(d, reading, shownFill = reading.fill, idleAge = null, peakAge = null) {
-  const {w, h, bg, secondary, speedColors: colors, speedNeedle, path, label, glow} = d;
-  const count = 24;
-  const progress = shownFill * count;
-  const lit = Math.floor(progress);
-  const left = 13, right = w - 13;
-  const step = (right - left) / count;
-  const fills = colors.map(color => mix(bg, color, .68));
-  const needleFill = mix(bg, speedNeedle, .85);
-  const band = index => index === count - 1 ? 2 : index >= 18 ? 1 : 0;
-  const bottom = h - 13;
-  const top = x => {
-    const phase = clamp(((x - left) / (right - left) - .35) / .57, 0, 1);
-    return bottom - 7 - (bottom - 9) * phase * phase * (3 - 2 * phase);
-  };
-
-  if (reading.atLimit) glow(colors[2] + 'b3', 9,
-    () => label('TOTALLY NOT OVER', left, 31, 17, colors[2], true));
-  label(reading.limit ?? '—', 187, 31, 21, secondary, true);
-
-  const speedColor = colors[band(Math.floor(reading.fill * count) - 1)];
-  const speedText = String(reading.speed);
-  label(speedText, left - 3, h - 56, 112, speedColor, true, 'left', 145);
-  label(reading.unit, left, h - 29, 21, speedColor, true);
-  if (idleAge !== null) {
-    idleSpeedSweep(d, idleAge, left, right, bottom, top, count, step);
-    return;
-  }
-
-  let previousTip, dot;
-  const last = Math.ceil(progress) - 1;
-  for (let i = 0; i <= last; i++) {
-    const x = Math.round(left + i * step), end = Math.round(left + (i + 1) * step) - 3;
-    const startTop = top(x), endTop = top(end);
-    const tier = band(i);
-    const fraction = clamp(progress - i, 0, 1);
-    const needle = i === lit - 1;
-    const startTip = [x, bottom - (bottom - startTop) * fraction];
-    const endTip = [end, bottom - (bottom - endTop) * fraction];
-    path([startTip, endTip, [end, bottom], [x, bottom]], needle ? needleFill : fills[tier], 1, true);
-    path([startTip, endTip], needle ? speedNeedle : colors[tier], 2);
-    if (fraction === 1) {
-      if (previousTip) path([previousTip, startTip], mix(bg, colors[tier], .58));
-      previousTip = endTip;
-    }
-    if (needle) dot = [(x + end) / 2, (startTip[1] + endTip[1]) / 2, colors[tier]];
-  }
-  if (dot) {
-    const [x, y, color] = dot;
-    movingSpeedTrail(d, x, left, top, color);
-    const strength = lit === count ? 1.55 + (peakAge === null ? 0 : .4 * Math.max(0, 1 - peakAge / .35)) : 1;
-    speedDot(d, x, y, color, strength);
-  }
 }
 
 export function magiMemory(d, data, t) {
