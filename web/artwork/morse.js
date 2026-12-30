@@ -1,8 +1,8 @@
 // Morse timing adapted from ascii.rest 0.4.0. See LICENSE in this directory.
 export const meta = {
-  name: 'morse', cols: 240, rows: 26, cell: 240 / 260, fps: 12, fitText: true,
+  name: 'morse', cols: 1, rows: 1, fps: 12, halftone: true,
   options: { text: 'HELLO WORLD CHAT STAY CURIOUS' },
-  ground: '#071318', palette: ['#a3e5ce', '#446e6b', '#e3b77d', '#f5e5b8'],
+  ground: '#07141d', palette: ['#91e4d3'],
 };
 
 const CODE = {
@@ -32,110 +32,113 @@ const FONT = {
   6: ['01111','10000','11110','10001','01110'], 7: ['11111','00010','00100','01000','01000'],
   8: ['01110','10001','01110','10001','01110'], 9: ['01110','10001','01111','00001','11110'],
 };
-const UNIT = 0.16;
 
-export default function morse({ text = meta.options.text } = {}) {
-  const { cols, rows } = meta;
-  const pulses = [], letters = [], words = [];
+// One group per letter. Keep the standard 1/3/7 unit gaps, even at a loop.
+export function morsePlan(text, seed = 0) {
+  const words = String(text).toUpperCase().match(/[A-Z0-9]{1,12}/g) || ['HELLO'];
+  const offset = (seed >>> 0) % words.length;
+  const pages = [];
   let at = 0;
-  for (const word of String(text).toUpperCase().match(/[A-Z0-9]+/g) || ['HELLO']) {
+  for (const word of words.slice(offset).concat(words.slice(0, offset))) {
     const start = at;
-    for (const ch of word) {
+    const letters = [...word].map(ch => {
       const from = at;
-      for (const mark of CODE[ch]) {
-        const duration = mark === '.' ? 1 : 3;
-        for (let i = 0; i < duration; i++) pulses[at + i] = true;
-        at += duration + 1;
-      }
-      letters.push({ ch, start: from, end: at - 1 });
-      at += 2; // one unit after the last mark plus two gives a three-unit letter gap
-    }
-    words.push({ word, start, end: at - 3 });
-    at += 4; // the seven-unit word gap includes the letter gap
+      const marks = [...CODE[ch]].map(symbol => {
+        const mark = { symbol, start: at, end: at + (symbol === '.' ? 1 : 3) };
+        at = mark.end + 1;
+        return mark;
+      });
+      at += 2;
+      return { ch, from, marks };
+    });
+    at += 4;
+    pages.push({ word, letters, start, end: at });
   }
-  const period = at + 14;
-  const warm = (words[Math.min(1, words.length - 1)].end + 7);
-  const lit = unit => pulses[((unit % period) + period) % period] === true;
-  const grid = Array.from({ length: rows }, () => Array(cols).fill(' '));
-  let ink;
-  function put(x, y, text, color = 0) {
-    if (y < 0 || y >= rows) return;
-    for (let i = 0; i < text.length; i++) {
-      if (x + i < 0 || x + i >= cols) continue;
-      grid[y][x + i] = text[i];
-      if (ink) ink[y * cols + x + i] = color;
-    }
+  // Two complete transmissions in an ordinary 15-second visit. A short
+  // message can repeat, and a dit always lasts at least one rendered frame.
+  const unit = Math.max(1/meta.fps, Math.min(.2, 15/(pages[1]?.end ?? at)));
+  function sample(time) {
+    const now = Math.floor(time/unit + 1e-8) % at;
+    const page = pages.find(p => now < p.end);
+    const current = page.letters.findLastIndex(letter => letter.from <= now);
+    const pulse = page.letters[current].marks.findIndex(mark => now >= mark.start && now < mark.end);
+    return { page, current, pulse };
   }
-  function large(word, center, y, color = 0) {
-    const shown = word.slice(0, 12);
-    const x = center - Math.floor((shown.length * 6 - 1) / 2);
-    for (let i = 0; i < shown.length; i++) {
-      FONT[shown[i]]?.forEach((row, r) => put(x + i * 6, y + r,
-        row.replace(/0/g, ' ').replace(/1/g, '█'), color));
-    }
-  }
-  function board(center, label, word) {
-    const x = center - 38;
-    put(x, 2, '╭' + '─'.repeat(74) + '╮', 1);
-    for (let y = 3; y < 14; y++) { put(x, y, '│', 1); put(x + 75, y, '│', 1); }
-    put(x, 14, '╰' + '─'.repeat(74) + '╯', 1);
-    put(center - Math.floor(label.length / 2), 3, label, 2);
-    large(word, center, 6);
-    const code = [...word].map(ch => CODE[ch]).join('  ').replace(/\./g, '·').replace(/-/g, '━');
-    put(center - Math.floor(code.length / 2), 12, code, 2);
-    put(center, 15, '│', 1); put(center - 4, 16, '────┴────', 1);
-  }
-  return (time, { color } = {}) => {
-    ink = color;
-    ink?.fill(0);
-    for (const row of grid) row.fill(' ');
-    const now = warm + time / UNIT, unit = Math.floor(now), lap = Math.floor(unit / period);
-    const phase = unit % period;
-    const current = letters.find(letter => phase >= letter.start && phase < letter.end + 3);
-    const sent = [];
-    for (let k = lap - 1; k <= lap; k++) {
-      for (const word of words) if (k * period + word.end <= unit) sent.push(word.word);
-    }
-    board(48, 'LAST SENT', sent.at(-1) || 'HELLO');
-    board(192, 'BEFORE THAT', sent.at(-2) || 'WORLD');
+  return { pages, unit, sample };
+}
 
-    const glow = lit(unit);
-    put(119, 0, glow ? ' \\|/ ' : '  |  ', glow ? 3 : 1);
-    put(119, 1, '  o  ', 2); put(121, 2, '│', 1);
-    put(103, 3, '╭' + '─'.repeat(34) + '╮', 1);
-    for (let y = 4; y < 9; y++) { put(103, y, '│', 1); put(138, y, '│', 1); }
-    const blink = time % 6.4 > 6.0;
-    put(110, 5, blink ? ' ───             ─── ' : '( o )           ( o )', 3);
-    put(116, 7, '\\_________/', 2);
-    put(103, 9, '╰───────┬' + '─'.repeat(18) + '┬───────╯', 1);
-    put(94, 10, 'o───────╮', 2); put(140, 10, '╭───────o', 2);
-    for (let y = 11; y < 18; y++) {
-      put(101, y, '│', 1); put(140, y, '│', 1);
-      put(94, y, '│', 1); put(147, y, '│', 1);
-    }
-    put(92, 18, '(o)', 2); put(146, 18, '(o)', 2);
-    for (let y = 10; y <= 17; y++) {
-      const span = y === 10 || y === 17 ? 10 : 13;
-      put(121 - span, y, y === 10 ? '╭' + '─'.repeat(span * 2 - 1) + '╮'
-        : y === 17 ? '╰' + '─'.repeat(span * 2 - 1) + '╯'
-        : '│' + (glow ? '░' : ' ').repeat(span * 2 - 1) + '│', glow ? 2 : 1);
-    }
-    if (current) large(current.ch, 121, 11, glow ? 3 : 0);
-    const code = current ? CODE[current.ch].replace(/\./g, '● ').replace(/-/g, '━━ ') : ' / ';
-    put(121 - Math.floor(code.length / 2), 19, code, 2);
-    put(110, 20, '╭───╯             ╰───╮', 1);
-    put(106, 21, '▄▄▄▄▄▄▄▄           ▄▄▄▄▄▄▄▄', 1);
-    // A full-width paper tape, with decoded letters directly under their marks.
-    put(0, 22, '─'.repeat(cols), 1); put(0, 24, '─'.repeat(cols), 1);
-    const head = cols - 9;
-    for (let x = 0; x <= head; x++) if (lit(unit - (head - x))) put(x, 23, '█', 2);
-    put(head, 22, '┬', 3); put(head, 24, '┴', 3);
-    for (let k = lap - 2; k <= lap; k++) {
-      for (const { ch, start, end } of letters) {
-        if (k * period + end > unit) continue;
-        put(head - unit + Math.round(k * period + (start + end) / 2), 25, ch, 3);
+const mint = '#8cead6', gold = '#ffbf63', white = '#f1f8ed';
+function block(ctx, word, cx, cy, size, active = -1) {
+  const left = Math.round(cx - (word.length*6-1)*size/2);
+  const top = Math.round(cy - 2.5*size);
+  for (let i=0; i<word.length; i++) {
+    ctx.fillStyle = i === active ? gold : white;
+    FONT[word[i]].forEach((row,y) => {
+      for (let x=0;x<5;x++) if (row[x]==='1')
+        ctx.fillRect(left+(i*6+x)*size, top+y*size, size, size);
+    });
+  }
+}
+
+function mark(ctx, symbol, x, y, diameter, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  const width = symbol==='.' ? diameter : diameter*3;
+  ctx.roundRect(x-width/2, y-diameter/2, width, diameter, diameter/2);
+  ctx.fill();
+}
+
+export default function morse({ text = meta.options.text, seed = 0 } = {}) {
+  const { sample } = morsePlan(text, seed);
+  const frame = () => ' ';
+  frame.paint = (ctx, w, h, time) => {
+    const {page, current, pulse} = sample(time);
+    ctx.save();
+    ctx.scale(w/1854,h/206);
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 23px monospace';
+    ctx.fillStyle = '#102938';
+    ctx.fillRect(0,0,434,206);
+    ctx.fillStyle = mint;
+    ctx.fillText('MORSE CODE', 163, 35);
+    mark(ctx,'.',137,34,15,pulse>=0 ? gold : '#557782');
+    block(ctx,page.word,217,101,Math.min(14,Math.floor(390/(page.word.length*6-1))),current);
+
+    ctx.fillStyle = mint;
+    ctx.fillText('DOT', 124, 170);
+    ctx.fillText('DASH', 273, 170);
+    mark(ctx,'.',100,169,16,mint);
+    mark(ctx,'-',229,169,16,mint);
+
+    const lane = 1380/page.letters.length;
+    page.letters.forEach(({ch,marks},i) => {
+      const x = 454 + lane*(i+.5);
+      const active = i===current;
+      if (active) {
+        ctx.fillStyle = '#2a2823';
+        ctx.fillRect(x-lane/2+6,12,lane-12,182);
+        ctx.fillStyle = gold;
+        ctx.fillRect(x-lane/2+6,188,lane-12,6);
+      } else if (i && i!==current+1) {
+        ctx.fillStyle='#26424c';
+        ctx.fillRect(Math.round(x-lane/2),39,2,128);
       }
-    }
-    return grid.map(row => row.join('')).join('\n');
+      block(ctx,ch,x,66,11,active ? 0 : -1);
+      const units = marks.reduce((n,m)=>n + m.end-m.start,0) + (marks.length-1)*.65;
+      const size = Math.min(24,(lane-42)/units);
+      let left = x-units*size/2;
+      marks.forEach(({symbol,start,end},j) => {
+        const width = size*(end-start);
+        const center = left+width/2;
+        mark(ctx,symbol,center,139,size,active ? (pulse===j ? white : gold) : mint);
+        if (active && pulse===j) {
+          ctx.fillStyle=white;
+          ctx.fillRect(center-width/2,162,width,4);
+        }
+        left += width+.65*size;
+      });
+    });
+    ctx.restore();
   };
+  return frame;
 }

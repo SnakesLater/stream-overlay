@@ -1,7 +1,10 @@
+import { QUOTES, DEMO_QUOTE } from './quote-catalog.js';
 import { mount } from 'ascii.rest';
-import { drawGoal, pauseGoalArt, setGoalArtVisible } from './goal-panel.js';
+import { drawGoal } from './goal-panel.js';
+import { sceneForVisit } from './artwork/scene-ink.js';
 import { scenes } from './art-scenes.js';
 import { drawTimedLyric, layoutTimedLyric, LYRIC_CREDIT_Y, timedLyric } from './timed-lyrics.js';
+import { createPromoRotation, PROMO_MS } from './promo-banners.js';
 import { alertSound } from './alert-sound.js';
 import { marqueeForVisit, dashboardForVisit, HARDWARE_SKINS, isConsoleSkin, isHardwareSkin } from './panel-content.js';
 import { PANEL_CADENCE } from './panel-cadence.js';
@@ -12,7 +15,6 @@ import { spectrumOptions } from './spectrum-options.js';
 import { normalizeConsoleTelemetry, localConsoleActivity } from './console-adapters.js';
 import { mountScenic } from './scenic-renderer.js';
 import { createSystemMonitor } from './system-monitor.js';
-import { loungePlan, LOUNGE_COOLDOWN } from './artwork/lounge-dialogue.js';
 import { viewerSnapshot } from './ally-radar.js';
 import { createRadarContacts, radarRole } from './radar-contacts.js';
 import { magiInstrument, magiTheme, magiRadarCloseup, radarMark, radarPulsePlan, giftTunnelPlan, RADAR_ROLE_BEAT_MS, RADAR_CHEER_FADE_MS } from './artwork/magi-instruments.js';
@@ -35,30 +37,6 @@ function quoteRotation() {
   return shuffled(QUOTES);
 }
 
-const QUOTES = [
-  {
-    lyric: true,
-    text: 'Set the dial to midnight\nWatch the signal climb\nLeave a light beside the channel',
-    author: 'Stream Overlay',
-    source: 'Demo',
-    wordStarts: [0, 0.30, 0.55, 1.04, 1.40, 2.80, 3.10, 3.42, 4.18, 5.85, 6.15, 6.34, 7.08, 7.53, 7.80],
-    wordReleases: {4: 2.10, 8: 5.2, 14: 8.80},
-    songSeconds: 10.25,
-  },
-  {
-    text: 'Between transmissions, even the empty frequencies have a little weather.',
-    author: 'Stream Overlay',
-    source: 'Quiet Signals',
-  },
-  {
-    source: 'Night Shift · Radio check',
-    pages: [
-      { seconds: 7, lines: ['BASE   Evening, relay. Any traffic?', 'RELAY  Just rain on the antenna.'], replyFrom: 1 },
-      { seconds: 7, lines: ['BASE   Then leave the channel open.', 'RELAY  Will do. The coast is clear.'], replyFrom: 1 },
-    ],
-  },
-];
-
 export function mountPanel(canvas) {
   canvas.width = 1920;
   canvas.height = 264;
@@ -68,7 +46,12 @@ export function mountPanel(canvas) {
   const requested = params.get('panel');
   const legacyMarquee = requested === 'marquee' || requested === 'art' && params.get('scene') === 'marquee';
   const message = params.get('message');
-  const pinned = legacyMarquee && message === 'listening' ? 'spectrum'
+  const quotePreview = params.get('preview') === 'quote' && (!requested || requested === 'quote');
+  const inkPool = ['fg', 'color1', 'color3', 'color4', 'color5', 'color6',
+    'color10', 'color11', 'color12', 'color14'];
+  const inkPin = inkPool.find(key => key === params.get('quoteInk'));
+  const reviewSeconds = Math.min(30, Math.max(2, Number(params.get('seconds')) || 6));
+  const pinned = quotePreview ? 'quote' : legacyMarquee && message === 'listening' ? 'spectrum'
     : legacyMarquee && ['category', 'title'].includes(message) ? 'dashboard'
     : legacyMarquee ? 'marquee' : [...MODES, 'bits', 'gift'].includes(requested) ? requested : null;
   const pinnedScene = pinned === 'art' && scenes.find(scene =>
@@ -92,6 +75,8 @@ export function mountPanel(canvas) {
   let currentMode;
   let previous = started;
   let stopped = false;
+  let sourceVisible = true;
+  let realtime = false;
   let suspended = false;
   let suspendedAt = 0;
   function requestDraw(at = 0) {
@@ -126,8 +111,18 @@ export function mountPanel(canvas) {
   let info = { status: 'loading' };
   let infoReceived = performance.now();
   let scrollStarted = performance.now();
-  const previewSong = pinned === 'quote' && QUOTES.find(q => q.wordStarts && q.source === params.get('song'));
+  const previewSong = pinned === 'quote' && [...QUOTES, DEMO_QUOTE].find(q => q.wordStarts && q.source === params.get('song'));
   const quotes = previewSong ? [previewSong] : quoteRotation();
+  const studies = quotePreview && quotes.filter(q => q.text && q.author && !q.wordStarts &&
+    !q.pages && !q.lyric && q.source?.length <= 82 && q.text.length <= 155 && !q.text.includes('\n'));
+  if (quotePreview) {
+    // Open with the passage used for the color comparison.
+    const first = studies.findIndex(q => q.author === 'Zhuangzi' && q.text.includes('mirror'));
+    if (first >= 0) {
+      const [opening] = studies.splice(first, 1);
+      studies.unshift({ ...opening, text: opening.text.replace('mirror. ', 'mirror.\n') });
+    }
+  }
   const lyricShape = params.get('lyricMarker');
   const lyricPlans = new WeakMap();
   function lyricFor(quote) {
@@ -144,7 +139,7 @@ export function mountPanel(canvas) {
   const quoteLayouts = new WeakMap();
   function quoteLayout(entry, width, height) {
     if (quoteLayouts.has(entry)) return quoteLayouts.get(entry);
-    for (let size = height - 4; size >= 20; size -= 2) {
+    for (let size = entry.text ? Math.min(54, height - 4) : height - 4; size >= 20; size -= 2) {
       ctx.font = (size >= 30 ? '600 ' : '400 ') + size + 'px monospace';
       const lines = entry.lines ?? entry.voices?.map(voice => voice.text) ?? [''];
       if (entry.text) {
@@ -195,16 +190,6 @@ export function mountPanel(canvas) {
   const magiTransport = () => pinnedDeck === 'tape' || pinnedDeck === 'disc'
     ? pinnedDeck : (magiVisit % 2 ? 'tape' : 'disc');
   let stopScene;
-  let loungeVisits=0, lastLoungeReaction=-Infinity, sceneCuePlayed=false;
-  function sceneCue(data) {
-    if(data?.cue!=='lounge'||!lastScene?.meta.lounge||sceneCuePlayed)return;
-    sceneCuePlayed=true;
-    const cueArt=art;
-    sound.play('lounge', {
-      maxDelayMs: Math.min(250, data.remainingMs ?? 0),
-      isCurrent: () => art===cueArt && art?.isConnected && !suspended && !active && !reducedMotion.matches,
-    });
-  }
   let systemState;
   let heldViewers=null;
   let heldContacts=null;
@@ -279,13 +264,14 @@ export function mountPanel(canvas) {
     settledRadarKeys.clear();
   }
   function mountArtFallback(element, recover = false) {
-    if (!lastScene.meta.halftone) {
+    const visit = sceneForVisit(lastScene, sceneOptions);
+    if (!visit.meta.halftone) {
       // ascii.rest pauses for document visibility, but OBS visibility and our
       // takeovers are separate signals. Keep one seeded simulation while its
       // mount sleeps, preserving scene time across each explicit pause.
-      const source = lastScene.default({ ...lastScene.meta.options, ...sceneOptions });
+      const source = visit.default({ ...visit.meta.options, ...sceneOptions });
       let elapsed = 0;
-      const scene = { ...lastScene, default: () => {
+      const scene = { ...visit, default: () => {
         const offset = elapsed;
         return (time, environment) => { elapsed = offset + time; return source(elapsed, environment); };
       } };
@@ -303,11 +289,15 @@ export function mountPanel(canvas) {
       artPlayer = player;
       return () => { player.destroy(); if (artPlayer === player) artPlayer = null; };
     }
-    const player = mountScenic(element, lastScene, { ...ART_VIEW, scale: devicePixelRatio, options: sceneOptions, fps:isConsoleSkin(sceneOptions.skin)?30:12,
-      time: recover && lastScene.meta.lounge && currentMode==='art' ? Math.max(0,(performance.now()-started)/1000) : 0, onCue: sceneCue });
+    const player = mountScenic(element, visit, { ...ART_VIEW, scale: devicePixelRatio, options: sceneOptions, fps:isConsoleSkin(sceneOptions.skin)?30:12,
+      time: 0 });
     artPlayer = player;
     player.setPlaying(!suspended && !active && !reducedMotion.matches && artMoves());
     return () => { player.destroy(); if (artPlayer === player) artPlayer = null; };
+  }
+  function artInks() {
+    return [colors.gameReply, colors.amber, colors.palette.magenta,
+      colors.palette.blue, colors.palette.green, colors.palette.orange];
   }
   function prepareArt(selection, options = {}) {
     if (prepared) return;
@@ -320,23 +310,19 @@ export function mountPanel(canvas) {
       }
     }
     lastScene = selection || pinnedScene || remainingScenes.pop();
-    sceneOptions = { ...options, seed: params.has('artSeed') ? Number(params.get('artSeed')) >>> 0
-      : Math.floor(Math.random() * 4294967296) };
-    if(lastScene.meta.telemetry)sceneOptions.skin=options.skin|| (isHardwareSkin(params.get('skin'))?params.get('skin'):'hardware');
+    const seed = options.seed ?? (params.has('artSeed') ? Number(params.get('artSeed')) >>> 0
+      : Math.floor(Math.random() * 4294967296));
+    sceneOptions = { ...options, seed, inks: artInks() };
+    if (lastScene.meta.telemetry) sceneOptions.skin = 'cockpit';
     if (sceneOptions.skin === 'cockpit') {
       sceneOptions.theme = colors;
       sceneOptions.transport = magiTransport();
-    }
-    sceneCuePlayed=false;
-    if(lastScene.meta.lounge){
-      sceneOptions.plan=loungePlan({seed:sceneOptions.seed,reaction:params.get('reaction'),allowRare:loungeVisits-lastLoungeReaction>LOUNGE_COOLDOWN});
-      if(sceneOptions.plan.reaction!=='normal')lastLoungeReaction=loungeVisits;
-      loungeVisits++;
     }
     const { width, height, x, y } = ART_VIEW;
     function makeCanvas() {
       const element = document.createElement('canvas');
       element.className = 'panel-art';
+      element.style.backgroundColor = sceneForVisit(lastScene, sceneOptions).meta.backing || '';
       element.style.width = width + 'px';
       element.style.height = height + 'px';
       element.style.left = x + 'px';
@@ -351,7 +337,6 @@ export function mountPanel(canvas) {
       worker.onmessage=({data})=>{
         if(worker!==created)return;
         if(data.radarRequest&&data.radarRequest===active?.radarRequest)active.radarSnapshot=data.snapshot;
-        else sceneCue(data);
       };
       const surface = art.transferControlToOffscreen();
       worker.onerror = () => {
@@ -376,7 +361,9 @@ export function mountPanel(canvas) {
   let slot = 0;
   const goalSeconds = 15;
   let goals = null;
-  let displayedCars = 0;
+  // Ignore event replays covered by the initial snapshot or an explicit reset.
+  let goalFloor = -1;
+  const goalPreview = params.get('preview') === 'goals' && ['gift', 'bits', 'goal'].includes(pinned);
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const motionChanged = () => {
     const playing = !suspended && !active && !reducedMotion.matches && artMoves();
@@ -386,28 +373,57 @@ export function mountPanel(canvas) {
     requestDraw();
   };
   reducedMotion.addEventListener('change', motionChanged);
-  let lastCarFrame = 0;
-
   function updateGoals(data) {
     if (goals && data.revision <= goals.revision) return;
-    if (!goals) displayedCars = Math.min(data.gift.total, data.gift.target);
+    goalFloor = goals ? Math.max(goalFloor, data.resetRevision ?? -1) : data.revision;
     goals = data;
-    if (currentMode !== 'background') requestDraw();
+    if (currentMode !== 'background' || active?.kind === 'payoff') requestDraw();
   }
 
-  function goalView(kind, elapsed, arrival, now) {
-    if (!goals) {
+  function goalView(kind, elapsed, arrival) {
+    let board = goals?.[kind];
+    if (goalPreview && !active) {
+      const subs = kind === 'gift';
+      const number = (key, fallback, min, max) => {
+        const value = Number(params.get(key));
+        return params.has(key) && Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback;
+      };
+      const target = number('target', subs ? 10 : 1000, 1, subs ? 50 : 25000);
+      const before = number('before', Math.floor(target * 0.3), 0, target);
+      const total = before + number('amount', subs ? 1 : 75, 1, 100000);
+      board = {target, total};
+      arrival = {before, total, name: 'NovaSignal'};
+    }
+    if (!board) {
       text('Waiting for stream goals…', 60, 114, 34, colors.teal);
       return;
     }
-    if (kind === 'gift') {
-      const targetCars = Math.min(goals.gift.total, goals.gift.target);
-      const dt = Math.min(0.1, Math.max(0, now - lastCarFrame) / 1000);
-      displayedCars = Math.min(targetCars, displayedCars + dt * 4);
-      lastCarFrame = now;
+    drawGoal(ctx, kind, board, elapsed, arrival, reducedMotion.matches, active ? ART_VIEW : goalViewport);
+  }
+
+  // A burst can share a board reveal without dropping any alerts, rosters or
+  // closeups. Bound the group so a busy stream cannot postpone it indefinitely.
+  function queueGoal(alert) {
+    const event = alert.goal;
+    if (!event) {
+      if (alert.goalReached && goals?.[alert.kind]) pending.unshift({kind:'payoff', category:alert.kind});
+      return;
     }
-    drawGoal(ctx, colors, goals, kind, elapsed, displayedCars, arrival, reducedMotion.matches, text, fitText,
-      active ? undefined : goalViewport);
+    if (!goals || event.revision <= goalFloor) return;
+    goalFloor = event.revision;
+    const {category, before, total} = event;
+    const next = pending.find(item => item.goal?.category === category && item.goal.revision > event.revision);
+    const count = alert.goalCount ?? 1;
+    if (next && count < 5 && next.goal.before === total) {
+      next.goal = {...next.goal, before};
+      next.goalCount = count + 1;
+      return;
+    }
+    const name = count > 1 ? 'SQUAD ×' + count : alert.channel || 'Anonymous';
+    const target = goals[category].target;
+    const crossing = before < target && total >= target;
+    const duration = crossing ? goalSeconds : category === 'gift' ? 5 : 8;
+    pending.unshift({kind:'payoff', category, duration, arrival:{...event, name}});
   }
   const clockInterval = PANEL_CADENCE.clock;
   let nextClock = started + clockInterval;
@@ -417,7 +433,7 @@ export function mountPanel(canvas) {
   let nextDashboard = started + dashboardInterval;
   const hardwareInterval=systemScene?(PANEL_CADENCE.hardware??Infinity):Infinity;
   // Hardware resets the regular Twitch deadline. A separate fairness deadline
-  // still returns its four older layouts, even with more frequent hardware.
+  // keeps the category and title signs in rotation.
   const legacyInterval=Number.isFinite(hardwareInterval)?(PANEL_CADENCE.legacyDashboard??Infinity):Infinity;
   let nextHardware=started+hardwareInterval,nextLegacy=started+legacyInterval;
   let hardwareVisit=1;
@@ -451,8 +467,6 @@ export function mountPanel(canvas) {
     clip(art, ART_VIEW.x, ART_VIEW.y, ART_VIEW.width, ART_VIEW.height);
   }
   function beginGap(visit) {
-    pauseGoalArt();
-    setGoalArtVisible(false);
     // Flatten the last frame once, then destroy the worker/fallback immediately.
     // Retain this small snapshot only during the exit so a takeover can restore it.
     const exitMs = reducedMotion.matches || pinned ? 0 : transitionMs;
@@ -498,6 +512,8 @@ export function mountPanel(canvas) {
   const weekdays = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.toUpperCase().split(' ');
   const months = 'January February March April May June July August September October November December'.toUpperCase().split(' ');
   let colors;
+  // An input change while covered starts its reading time on resume.
+  const panelTime = () => active?.start ?? (suspended ? suspendedAt : performance.now());
   function updateTheme() {
     const css = getComputedStyle(document.documentElement);
     const value = (name) => css.getPropertyValue(name).trim();
@@ -506,14 +522,28 @@ export function mountPanel(canvas) {
       border: value('--border') || value('--muted'),
       palette: Object.fromEntries(['red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'orange',
         ...Array.from({ length: 16 }, (_, i) => 'ansi-' + i)].map(name => [name, value('--' + name)])) };
+    // A pinned preview can mount before the server sends its initial theme.
+    // Recreate only that pin with its original seed and the new cached inks.
+    // Regular rotation keeps the same colors until the next visit.
+    if (prepared && pinnedScene && pinnedScene === lastScene && !lastScene.meta.telemetry
+        && artInks().some((ink, i) => ink !== sceneOptions.inks[i])
+        && (lastScene.meta.name === 'tokyo rain' || sceneForVisit(lastScene, sceneOptions) !== lastScene)) {
+      hideArt();
+      prepareArt(pinnedScene, sceneOptions);
+    }
     if (lastScene?.meta.telemetry && art?.isConnected && !suspended && !active) updateSystemState();
     if (currentMode !== 'background') requestDraw();
   }
   updateTheme();
 
+  let haloText = false;
   function text(value, x, y, size = 18, color = colors.muted) {
     ctx.fillStyle = color;
     ctx.font = `${size >= 30 ? 600 : 400} ${size}px monospace`;
+    if (haloText) {
+      ctx.lineWidth = size >= 30 ? 5 : 3;
+      ctx.strokeText(value, x, y);
+    }
     ctx.fillText(value, x, y);
   }
   function quoteLine(visible, x, y, size, baseColor, accents) {
@@ -575,6 +605,71 @@ export function mountPanel(canvas) {
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
   }
+  // Keep shuffled slots through repaints, but resolve their current Omarchy
+  // values again after a theme change. Aliased slots count as one color.
+  let inkSlot = -1, order = [], remainingBodies = [];
+  function quoteInks(quote) {
+    if (inkSlot !== slot) {
+      if (!remainingBodies.length) {
+        remainingBodies = shuffled([...inkPool]);
+        if (remainingBodies.at(-1) === order[0]) remainingBodies.unshift(remainingBodies.pop());
+      }
+      const first = inkPin || remainingBodies.pop();
+      order = [first, ...shuffled(inkPool.filter(key => key !== first))];
+      inkSlot = slot;
+    }
+    const reserved = new Set();
+    function reserve(key) {
+      if (colors[key]) reserved.add(colors[key].toLowerCase());
+    }
+    for (const part of [quote, ...(quote.pages || [])]) {
+      for (const key of Object.values(part.accents || {})) reserve(key);
+      for (const voice of part.voices || []) reserve(voice.color);
+      reserve(part.replyColor);
+      if (part.choices || part.replyFrom != null || part.coptic || part.chinese) reserve('gameReply');
+    }
+    if (quote.wordStarts) { reserve('white'); reserve('amber'); }
+    const used = new Set([colors.ink.toLowerCase()]);
+    const candidates = [];
+    for (const key of [...order, 'light', 'accent', 'cyan']) {
+      const ink = key === 'fg' ? colors.teal : key === 'light' ? colors.white
+        : key === 'accent' ? colors.amber : colors.palette[key.replace('color', 'ansi-')];
+      if (!ink || used.has(ink.toLowerCase())) continue;
+      used.add(ink.toLowerCase());
+      candidates.push({ key, ink, reserved: reserved.has(ink.toLowerCase()) });
+    }
+    // Preserve authored accents even when they share a palette slot.
+    candidates.sort((a, b) => Number(a.reserved) - Number(b.reserved));
+    const [body, author, source] = [0, 1, 2].map(i => candidates[i]?.ink || colors.teal);
+    ctx.shadowColor = '#000';
+    ctx.shadowBlur = 11;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,.86)';
+    return { body, author, source, accent: author, label: candidates[0]?.key || 'fg' };
+  }
+
+  function quoteCredit(author, work, x, y, width, style) {
+    // Some dialogue cards store a complete credit instead of separate fields.
+    const split = !author && work ? work.indexOf(' · ') : -1;
+    const name = author ? '— ' + author : split > 0 ? work.slice(0, split) : '';
+    if (split > 0) work = work.slice(split + 3);
+    const title = work ? (name ? '   ·   ' : '') + work : '';
+    let size = 24;
+    const font = () => { ctx.font = '600 ' + size + 'px monospace'; };
+    font();
+    while (size > 18 && measure(name + title) > width) { size--; font(); }
+    const nameWidth = Math.min(measure(name), title ? width * .55 : width);
+    const part = (value, left, limit, color) => {
+      if (!value) return;
+      ctx.lineWidth = 3;
+      ctx.strokeText(value, left, y, limit);
+      ctx.fillStyle = color;
+      ctx.fillText(value, left, y, limit);
+    };
+    part(name, x, nameWidth, style.author);
+    part(title, x + nameWidth, width - nameWidth, style.source);
+  }
+
   function contentBox(x, width) {
     // Keep type at its native proportions while each backing reaches the frame.
     const left = Math.round(ART_VIEW.x + (x - 56) * ART_VIEW.width / 1808);
@@ -586,16 +681,39 @@ export function mountPanel(canvas) {
   const pending = [];
   const takeoverDuration = 8000;
   const waveColors = ['#f0ff65', '#ffb102', '#31a0d4', '#ffb102', '#f0ff65'];
+  const rotatePromo = createPromoRotation();
+  let promo, hiddenAt;
+  // A real-time host calls this on its existing paint clock. While finishing,
+  // allow the last banner to settle, leaving unshown alerts in the normal queue.
+  function promoFrame(finishing = false) {
+    if (!realtime || !sourceVisible || stopped) return;
+    const now = performance.now();
+    if (promo && now - promo.start >= PROMO_MS) promo = undefined;
+    if (!promo && !finishing) {
+      const index = pending.findIndex(item => !item.followupOnly && item.kind !== 'payoff');
+      if (index >= 0) {
+        const data = pending[index];
+        const banner = promo = {...rotatePromo(data), start: now};
+        sound.play(data.kind, {compact: true, isCurrent: () => sourceVisible && promo === banner});
+        // Leave the original order intact for late gift rosters and goal payoffs.
+        if (data.contact || data.radar_delta || data.radar_gift || data.goalReached || data.goal) {
+          pending[index] = {...data, followupOnly: true};
+        } else pending.splice(index, 1);
+      }
+    }
+    return promo;
+  }
   function showAlert(data) {
-    if (active || suspended) { pending.push(data); return; }
+    if (realtime || active || !sourceVisible) { pending.push(data); return; }
     active = { ...data, start: performance.now() };
+    syncVisibility();
     systemMonitor.setActive(false);
     if (gap) gap.dirty = true;
     canvas.style.visibility = '';
     panelClip(0);
     worker?.postMessage({ play: false });
     artPlayer?.setPlaying(false);
-    setGoalArtVisible(data.kind === 'payoff');
+    if (data.kind === 'payoff') canvas.parentElement.classList.add('goal-reveal');
     canvas.parentElement.classList.add('raiding');
     if (data.contact || data.radar_delta || data.radar_gift) {
       if (sceneOptions.skin === 'cockpit' && worker) {
@@ -606,7 +724,7 @@ export function mountPanel(canvas) {
       }
     }
     sound.stop();
-    if (data.kind !== 'payoff') {
+    if (data.kind !== 'payoff' && !data.followupOnly) {
       const alert = active;
       sound.play(data.kind, {
         maxDelayMs: takeoverDuration - 1200,
@@ -695,6 +813,38 @@ export function mountPanel(canvas) {
     ctx.restore();
   }
   function setVisible(visible) {
+    if (visible === sourceVisible) return;
+    sourceVisible = visible;
+    if (!visible) {
+      hiddenAt = performance.now();
+      sound.stop();
+    } else if (promo) promo.start += performance.now() - hiddenAt;
+    resumePanel();
+  }
+  function setRealtime(enabled) {
+    if (realtime === enabled) return;
+    realtime = enabled;
+    if (!enabled) {
+      promo = undefined;
+      sound.stop();
+    }
+    // An already running full alert or radar closeup keeps its remaining time.
+    if (active) {
+      // Full takeovers extend beyond the real-time artwork on both sides.
+      if (enabled) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const classes = canvas.parentElement.classList;
+      classes.toggle('raiding', !enabled);
+      classes.toggle('radar-closeup', !enabled && !!active.followup);
+      classes.toggle('goal-reveal', !enabled && active.kind === 'payoff');
+    }
+    resumePanel();
+  }
+  function resumePanel() {
+    if (sourceVisible && !realtime && !active && pending.length) showAlert(pending.shift());
+    else syncVisibility();
+  }
+  function syncVisibility() {
+    const visible = sourceVisible && !realtime;
     if (suspended === !visible) return;
     const now = performance.now();
     suspended = !visible;
@@ -711,17 +861,14 @@ export function mountPanel(canvas) {
       scrollStarted += elapsed;
       pauseCadence(elapsed);
       if (entry) entry.start += elapsed;
-      if (active) active.start += elapsed;
+      // Queued alerts start on resume. Existing alerts keep their visible time.
+      if (active) active.start += now - Math.max(suspendedAt, active.start);
       previous = now;
     }
     worker?.postMessage({ play: visible && !active && !reducedMotion.matches && artMoves() });
     artPlayer?.setPlaying(visible && !active && !reducedMotion.matches && artMoves());
     monitorInterest();
-    setGoalArtVisible(visible && (active ? active.kind === 'payoff' : !gap));
-    if (visible) {
-      if (!active && pending.length) showAlert(pending.shift());
-      requestDraw();
-    }
+    if (visible) requestDraw();
   }
   function tierFor(total, tiers) {
     const ceiling = tiers.find(tier => tier >= total);
@@ -912,13 +1059,18 @@ export function mountPanel(canvas) {
     wakeAt = Infinity;
     if (stopped || suspended) return;
     if (active) {
-      const age = now - active.start;
-      const regular = active.kind === 'payoff' ? goalSeconds * 1000 : takeoverDuration;
+      const age = Math.max(0, now - active.start);
+      const payoff = active.kind === 'payoff';
+      const expired = payoff && active.arrival && active.arrival.revision <= (goals?.resetRevision ?? -1);
+      const regular = active.followupOnly || expired ? 0 : payoff ? (active.duration ?? goalSeconds) * 1000 : takeoverDuration;
       if (age < regular) {
         if (active.kind === 'payoff') {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
-          box(32, 12, 1856, 190, colors.ink);
-          goalView(active.category, age / 1000, true, now);
+          goalView(active.category, age / 1000, active.arrival);
+          if (reducedMotion.matches) {
+            requestDraw(active.start + regular);
+            return;
+          }
         } else if (active.kind === 'raid') drawRaid(age);
         else drawAlert(age);
         requestDraw();
@@ -952,13 +1104,13 @@ export function mountPanel(canvas) {
         return;
       }
       canvas.parentElement.classList.remove('radar-closeup');
+      canvas.parentElement.classList.remove('goal-reveal');
       started += age;
       scrollStarted += age;
       pauseCadence(age);
       if (entry) entry.start += age;
       previous = now;
-      if (active.kind === 'payoff') pauseGoalArt();
-      if (active.goalReached) pending.unshift({ kind: 'payoff', category: active.kind });
+      queueGoal(active);
       active = null;
       if (pending.length) {
         showAlert(pending.shift());
@@ -969,7 +1121,6 @@ export function mountPanel(canvas) {
       if(sceneOptions.skin==='cockpit'&&settledRadarKeys.size)updateSystemState();
       worker?.postMessage({ play: !reducedMotion.matches && artMoves() });
       artPlayer?.setPlaying(!reducedMotion.matches && artMoves());
-      setGoalArtVisible(!gap);
     }
     // The first animation timestamp can precede mount within the same browser frame.
     const dt = advanceAudio(now);
@@ -983,19 +1134,22 @@ export function mountPanel(canvas) {
     if (gap && reducedMotion.matches && !gap.cleared) gap.exitMs = Math.min(gap.exitMs, elapsed * 1000);
     const staleInfo = info.status !== 'ok' || now - infoReceived > 90000;
     const dashboard = mode === 'dashboard' ? dashboardForVisit(pinned ? visit : dashboardVisit,
-      staleInfo ? {} : info, pinned ? message : occasionalDashboard==='legacy'?null:occasionalDashboard) : null;
+      staleInfo ? {} : info, pinned ? message : occasionalDashboard) : null;
     telemetryDashboard=Boolean(dashboard?.hardware);
     const marquee = mode === 'marquee' ? marqueeForVisit(pinned ? visit : marqueeVisit)
       : dashboard?.text ? dashboard : null;
     const floating = mode === 'spectrum';
     const readingSeconds = floating ? floatingSpectrum.configure(nowPlaying, backgroundGrid, colors, visit, reducedMotion.matches) : 0;
-    const quote = quotes[visit % quotes.length];
+    const quote = studies?.length ? studies[visit % studies.length]
+      : quotes[visit % quotes.length];
     const lyric = mode === 'quote' && quote.wordStarts ? lyricFor(quote) : null;
-    const duration = mode === 'quote'
+    const duration = quotePreview ? reviewSeconds : mode === 'quote'
       ? (lyric?.seconds ?? quote.pages?.reduce((total, page) => total + page.seconds, 0) ?? Math.max(panelSeconds, 4 + Math.ceil(quote.text.trim().split(/\s+/).length / 3)))
       : marquee ? Math.max(mode === 'dashboard' ? dashboardSeconds : panelSeconds, messageColumns(marquee.text) / 16 + 2)
       : mode === 'dashboard' ? dashboardSeconds
       : mode === 'background' ? panelSeconds + gap.exitMs / 1000
+      // A pinned drive owns its loop. Remounting at 15s would shorten every third leg.
+      : pinnedScene && pinnedScene.meta.loop ? Infinity
       : mode === 'art' ? Math.max(panelSeconds, lastScene.meta.seconds ?? panelSeconds)
       : floating ? Math.max(panelSeconds, (spectrumStarted - started) / 1000 + readingSeconds)
       : ['gift', 'bits'].includes(mode) ? goalSeconds : panelSeconds;
@@ -1003,7 +1157,6 @@ export function mountPanel(canvas) {
     if (elapsed >= duration && !(pinned && mode === 'background')) {
       const keepMagi = pinned && sceneOptions.skin === 'cockpit' && art?.isConnected
         && (mode === 'art' || dashboard?.kind === 'cockpit');
-      if (mode === 'bits' || mode === 'gift') pauseGoalArt();
       if (!keepMagi && (mode === 'art' || marquee || telemetryDashboard)) hideArt();
       if (mode === 'marquee') marqueeVisit++;
       if (!pinned && occasionalDashboard) occasionalDashboard = null;
@@ -1032,7 +1185,6 @@ export function mountPanel(canvas) {
         if (MODES[slot % MODES.length] === 'dashboard') {
           if (now < nextDashboard) slot++;
           else {
-            dashboardVisit++;
             nextDashboard = now + dashboardInterval;
             nextLegacy = now + legacyInterval;
           }
@@ -1046,7 +1198,7 @@ export function mountPanel(canvas) {
         }else if(now>=nextMarquee){
           occasionalMarquee=true;nextMarquee=now+PANEL_CADENCE.cta;
         }else if(now>=nextLegacy){
-          occasionalDashboard='legacy';dashboardVisit++;
+          occasionalDashboard = dashboardVisit++ % 2 ? 'title' : 'category';
           nextLegacy=now+legacyInterval;nextDashboard=now+dashboardInterval;
         }
       }
@@ -1057,7 +1209,6 @@ export function mountPanel(canvas) {
         entry = reducedMotion.matches ? null : { start: now, kind: gap.kind };
         gap = null;
         canvas.style.visibility = '';
-        setGoalArtVisible(true);
       }
       requestDraw();
       return;
@@ -1067,7 +1218,7 @@ export function mountPanel(canvas) {
       return;
     }
     ctx.clearRect(0, 0, 1920, 264);
-    if (!floating) {
+    if (!floating && !['art', 'quote', 'gift', 'bits'].includes(mode) && !telemetryDashboard) {
       box(PANEL_FRAME.x, PANEL_FRAME.y, PANEL_FRAME.width, PANEL_FRAME.height, colors.ink);
       ctx.fillStyle = colors.amber;
       ctx.fillRect(PANEL_FRAME.x, PANEL_FRAME.y, 3, PANEL_FRAME.height);
@@ -1093,35 +1244,8 @@ export function mountPanel(canvas) {
     } else if (prepared) hideArt();
     monitorInterest();
     if (mode === 'gift' || mode === 'bits') {
-      goalView(mode, elapsed, false, now);
+      goalView(mode, elapsed, null);
       if (!reducedMotion.matches) nextPaint = 0;
-    } else if (mode === 'dashboard' && !marquee && !telemetryDashboard) {
-      const stale = staleInfo;
-      if (!stale) nextPaint = Math.min(nextPaint, infoReceived + 90001);
-      const start = Date.parse(info.started_at);
-      const seconds = Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
-      const uptime = `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-      const status = stale ? (info.status === 'loading' ? 'CONNECTING' : 'RECONNECTING') : info.live ? 'LIVE' : 'OFFLINE';
-      const title = info.title || (info.status === 'loading' ? 'Connecting to Twitch…' : 'Stream info unavailable');
-      if (!stale && info.live) nextPaint = Math.min(nextPaint, now + 1000 - Date.now() % 1000);
-      if (dashboard.kind === 'wide') {
-        contentBox(56, 1808);
-        scrollingText(title, now, 80, 105, 1760, 46, colors.white);
-        const details = [info.category, status];
-        if (!stale && info.live && Number.isFinite(start)) details.push('TRAVEL '+uptime);
-        fitText(details.filter(Boolean).join('  ·  '), 80, 158, 1760, 25, colors.teal);
-      } else {
-        contentBox(56, 1074);
-        scrollingText(title, now, 76, 88, 1034, 36, colors.white);
-        fitText(info.channel || 'Twitch', 76, 153, 1034, 25, colors.teal);
-        contentBox(1146, 400);
-        scrollingText(info.category || 'Not set', now, 1166, 88, 360, 34, colors.white);
-        scrollingText((info.tags || []).join(' · '), now, 1166, 153, 360, 20, colors.teal);
-        contentBox(1562, 302);
-        fitText(status, 1582, 88, 262, 32, colors.amber);
-        if (stale) fitText(info.title ? 'Last received info' : 'Waiting for Twitch', 1582, 153, 262, 18, colors.teal);
-        else if (info.live && Number.isFinite(start)) text('TRAVEL '+uptime, 1582, 153, 26, colors.teal);
-      }
     } else if (mode === 'spectrum') {
       if (!reducedMotion.matches && backgroundGrid) nextPaint = 0;
       const pageDeadline = floatingSpectrum.draw(ctx, smooth, dt, Math.max(0, now - spectrumStarted) / 1000, reducedMotion.matches, params.get('grid') === '1');
@@ -1194,9 +1318,9 @@ export function mountPanel(canvas) {
         }
       }
     } else if (mode === 'quote') {
-      contentBox(56, 1808);
-      ctx.fillStyle = colors.amber;
-      ctx.fillRect(76, 48, 4, 116);
+      const style = quoteInks(quote);
+      haloText = true;
+      if (quotePreview) text('HALO / ' + style.label.toUpperCase(), 1650, 175, 20, style.author);
       if (quote.pages) {
         let age = elapsed;
         const page = quote.pages.find(({ seconds }, i) => {
@@ -1211,7 +1335,7 @@ export function mountPanel(canvas) {
             nextPaint = Math.min(nextPaint, now + (page.question.length / 28 + 1 - age) * 1000);
           ctx.save();
           ctx.textAlign = 'center';
-          text(page.question.slice(0, Math.floor(age * 28)), 960, 80, 46, colors.white);
+          text(page.question.slice(0, Math.floor(age * 28)), 960, 80, 46, style.body);
           if (age >= page.question.length / 28 + 1) {
             const rows = [page.choices.slice(0, 6), page.choices.slice(6)];
             rows.forEach((row, r) => row.forEach((choice, i) => {
@@ -1260,7 +1384,7 @@ export function mountPanel(canvas) {
               const visible = line.slice(0, Math.floor((age - onset) * rate));
               if (visible.length < line.length) nextPaint = 0;
               const y = baseline + i * (size + 4);
-              const baseColor = colors[page.replyColor] ?? (reply ? colors.gameReply : colors.white);
+              const baseColor = colors[page.replyColor] ?? (reply ? colors.gameReply : style.body);
               quoteLine(visible, 104, y, size, baseColor, accents[i]);
             } else {
               nextPaint = Math.min(nextPaint, now + (onset - age) * 1000);
@@ -1268,7 +1392,8 @@ export function mountPanel(canvas) {
             onset += line.length / rate;
           });
           const creditY = page.voices ? 175 : 165;
-          if (source) text(source, 104, creditY, 21, colors.teal);
+          if (source) quoteCredit(page.source == null ? quote.author : null, page.source ?? quote.source,
+            104, creditY, page.speaker ? 1250 : 1650, style);
           if (page.speaker) {
             ctx.save();
             ctx.textAlign = 'right';
@@ -1279,19 +1404,21 @@ export function mountPanel(canvas) {
       } else if (lyric) {
         const next = drawTimedLyric(ctx, lyric.layout, elapsed, reducedMotion.matches, visit, lyricShape, colors, text, quoteLine);
         nextPaint = next === 0 ? 0 : Math.min(nextPaint, started + next * 1000);
-        fitText('— ' + quote.author + '   ·   ' + quote.source, 100, LYRIC_CREDIT_Y, 1650, 21, colors.teal);
+        quoteCredit(quote.author, quote.source, 100, LYRIC_CREDIT_Y, 1650, style);
       } else {
         const x = quote.lyric ? 100 : 158;
         const top = quote.lyric ? 32 : 40;
         const height = quote.lyric ? 122 : 100;
-        if (!quote.lyric) text('“', 104, 96, 46, colors.amber);
+        if (!quote.lyric) text('“', 104, 96, 46, style.accent);
         const { size, lines, rows, accents } = quoteLayout(quote, 1822 - x, height);
         const pages = Math.ceil(lines.length / rows);
         const pageAge = elapsed / (duration / pages);
         const page = Math.floor(pageAge);
         const visible = lines.slice(page * rows, (page + 1) * rows);
         let typingTime = (pageAge - page) * duration / pages;
-        const rate = Math.max(25, quote.text.length / 12);
+        // Leave at least half of each page for reading the completed text.
+        const pageLength = visible.join('').length;
+        const rate = Math.max(25, 2 * pageLength * pages / duration);
         if (quote.commaPause) {
           const pageText = visible.join('');
           for (let i = 0; i < pageText.length; i++) {
@@ -1300,15 +1427,16 @@ export function mountPanel(canvas) {
             if (pageText[i] === ',') typingTime = Math.max(arrival, typingTime - quote.commaPause);
           }
         }
-        let count = Math.floor(typingTime * rate);
+        let count = reducedMotion.matches ? pageLength : Math.floor(typingTime * rate);
         if (count < visible.reduce((total, line) => total + line.length, 0)) nextPaint = 0;
         nextPaint = Math.min(nextPaint, started + (page + 1) * duration / pages * 1000);
         visible.forEach((line, i) => {
-          quoteLine(line.slice(0, Math.max(0, count)), x, top + (height - visible.length * (size + 4)) / 2 + size * 0.85 + i * (size + 4), size, colors.white, accents[page * rows + i]);
+          quoteLine(line.slice(0, Math.max(0, count)), x, top + (height - visible.length * (size + 4)) / 2 + size * 0.85 + i * (size + 4), size, style.body, accents[page * rows + i]);
           count -= line.length;
         });
-        fitText('— ' + quote.author + '   ·   ' + quote.source, x, quote.lyric ? 176 : 161, 1650, 21, colors.teal);
+        quoteCredit(quote.author, quote.source, x, 175, quotePreview ? 1460 : 1650, style);
       }
+      haloText = false;
     }
     ctx.restore();
     if (entry) {
@@ -1373,6 +1501,8 @@ export function mountPanel(canvas) {
     },
     clearContacts(){radarContacts.clear();if(heldContacts)heldContacts.items=[];if(lastScene?.meta.telemetry&&art?.isConnected&&!suspended&&!active)updateSystemState();},
     setVisible,
+    setRealtime,
+    promoFrame,
     showAlert,
     updateTheme,
     updateGoals,
@@ -1381,9 +1511,9 @@ export function mountPanel(canvas) {
       const next = spectrumGrid(metrics);
       if (!next || backgroundGrid && next.count === backgroundGrid.count
         && Math.abs(next.left - backgroundGrid.left) < 0.001 && Math.abs(next.pitch - backgroundGrid.pitch) < 0.001
-        && next.dotFont === backgroundGrid.dotFont) return;
+        && next.rowPitch === backgroundGrid.rowPitch && next.dotFont === backgroundGrid.dotFont) return;
       backgroundGrid = next;
-      if (currentMode === 'spectrum') { spectrumStarted = performance.now(); requestDraw(); }
+      if (currentMode === 'spectrum') { spectrumStarted = panelTime(); requestDraw(); }
     },
     updateNowPlaying(data) {
       if (JSON.stringify(data) === JSON.stringify(nowPlaying)) return;
@@ -1391,13 +1521,13 @@ export function mountPanel(canvas) {
       nowPlaying = data;
       consoleMedia({track:nowPlaying});
       if (currentMode === 'spectrum') {
-        scrollStarted = performance.now();
-        if (changed) spectrumStarted = performance.now();
+        scrollStarted = panelTime();
+        if (changed) spectrumStarted = panelTime();
         requestDraw();
       }
     },
     updateInfo(data) {
-      if (data.title !== info.title || data.category !== info.category || JSON.stringify(data.tags) !== JSON.stringify(info.tags)) scrollStarted = performance.now();
+      if (data.title !== info.title || data.category !== info.category || JSON.stringify(data.tags) !== JSON.stringify(info.tags)) scrollStarted = panelTime();
       info = data;
       infoReceived = performance.now();
       if(lastScene?.meta.telemetry&&art?.isConnected&&!suspended&&!active)updateSystemState();
@@ -1414,6 +1544,6 @@ export function mountPanel(canvas) {
       }
       if(!reducedMotion.matches)consoleMedia({bands:Array.from(bands)});
     },
-    destroy() { pauseGoalArt(); hideArt(); floatingSpectrum.destroy(); sound.destroy(); stopped = true; reducedMotion.removeEventListener('change', motionChanged); clearTimeout(timer); cancelAnimationFrame(frame); },
+    destroy() { hideArt(); floatingSpectrum.destroy(); sound.destroy(); stopped = true; reducedMotion.removeEventListener('change', motionChanged); clearTimeout(timer); cancelAnimationFrame(frame); },
   };
 }

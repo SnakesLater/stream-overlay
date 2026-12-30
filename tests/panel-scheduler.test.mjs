@@ -1,5 +1,8 @@
+import { sceneForVisit } from '../web/artwork/scene-ink.js';
+import { createPromoRotation, PROMO_MS } from '../web/promo-banners.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DEMO_QUOTE } from '../web/quote-catalog.js';
 import vm from 'node:vm';
 import test from 'node:test';
 import { CTAS, marqueeForVisit, dashboardForVisit, HARDWARE_SKINS, isConsoleSkin, isHardwareSkin } from '../web/panel-content.js';
@@ -9,7 +12,6 @@ import { ART_VIEW, PANEL_FRAME, PANEL_EXTRA, spectrumGrid } from '../web/panel-l
 import { createSpectrum, spectrumTrackKey } from '../web/spectrum.js';
 import { spectrumOptions } from '../web/spectrum-options.js';
 import { createSystemMonitor } from '../web/system-monitor.js';
-import { loungePlan, LOUNGE_COOLDOWN } from '../web/artwork/lounge-dialogue.js';
 import { viewerSnapshot } from '../web/ally-radar.js';
 import { createRadarContacts, radarRole } from '../web/radar-contacts.js';
 import { radarPulsePlan, giftTunnelPlan, giftTunnelProgress, RADAR_ROLE_BEAT_MS, RADAR_CHEER_FADE_MS } from '../web/artwork/magi-instruments.js';
@@ -31,34 +33,48 @@ function panel(mode, quote = { text: 'Hello world.', author: 'Test', source: 'Fi
       return { data };
     },
   }, {
-    get(target, name) { return name in target ? target[name] : (...args) => calls.push([name, ...args]); },
+    get(target, name) {
+      if (name === 'fillText') return (...args) => {
+        calls.push(['ink', args[0], target.fillStyle]);
+        calls.push(['fillText', ...args]);
+      };
+      if (name === 'fillRect') return (...args) => {
+        if (args[2] === ART_VIEW.width && args[3] === ART_VIEW.height) calls.push(['backing', target.fillStyle]);
+        calls.push([name, ...args]);
+      };
+      return name in target ? target[name] : (...args) => calls.push([name, ...args]); },
   });
   const style = new Proxy({}, {set(target,key,value) {calls.push(['style',key,value]);target[key]=value;return true;}});
-  const canvas = { style, getContext: () => ctx, parentElement: {classList: {add() {}, remove() {}}}, after(art) {art.isConnected = true;} };
+  const classes = new Set();
+  const canvas = { style, getContext: () => ctx, parentElement: {classList: {
+    add: name => classes.add(name), remove: name => classes.delete(name),
+    toggle: (name, on) => on ? classes.add(name) : classes.delete(name), contains: name => classes.has(name),
+  }}, after(art) {art.isConnected = true;} };
   const reduced = { matches: false, addEventListener(_, fn) {changes.add(fn);}, removeEventListener(_, fn) {changes.delete(fn);} };
   const EpochDate = Date;
   class ClockDate extends EpochDate {
     constructor(...args) { super(...(args.length ? args : [Date.UTC(2026, 10, 17) + now])); }
     static now() { return Date.UTC(2026, 10, 17) + now; }
   }
+  const css = new Map();
   const context = vm.createContext({
     URLSearchParams, Float32Array, Float64Array, WeakMap, Map, Array, Math, Date: ClockDate,
-    performance: {now: () => now}, location: {search: '?panel=' + mode},
+    performance: {now: () => now}, location: {search: mode.startsWith('?') ? mode : '?panel=' + mode},
     MODES: vm.runInNewContext(source.match(/const MODES = (\[[^;]+\]);/)[1]), PANEL_CADENCE: cadence,
-    quoteRotation: () => [quote], QUOTES: [quote], shuffled: items=>items,
-    scenes: [{meta:{name:'fixture',seconds:sceneSeconds}},{meta:{name:'spare',seconds:sceneSeconds}},{meta:{name:'marquee',cols:161,rows:10,cell:1.61}},...(hardware?[{meta:{name:'gauge',telemetry:true,halftone:true,static:true}}]:[])].map(scene=>({...scene,default:()=>{
+    quoteRotation: () => [quote], QUOTES: [quote], DEMO_QUOTE, shuffled: items=>items,
+    scenes: [{meta:{name:mode.includes('scene=tokyo-rain')?'tokyo rain':'fixture',seconds:sceneSeconds}},{meta:{name:'spare',seconds:sceneSeconds,loop:12}},{meta:{name:'marquee',cols:161,rows:10,cell:1.61}},...(hardware?[{meta:{name:'gauge',telemetry:true,halftone:true,static:true}}]:[])].map(scene=>({...scene,default:()=>{
       calls.push(['simulation']);
       return time=>{calls.push(['artFrame',time]);return '';};
     }})), marqueeForVisit, dashboardForVisit, messageColumns, HARDWARE_SKINS, isConsoleSkin, isHardwareSkin, createRadarContacts, radarRole, createActivityFeed, normalizeConsoleTelemetry, localConsoleActivity,
-    radarPulsePlan, giftTunnelPlan, RADAR_ROLE_BEAT_MS, RADAR_CHEER_FADE_MS, magiTheme: colors => colors, magiInstrument: () => ({}),
+    createPromoRotation, PROMO_MS, radarPulsePlan, giftTunnelPlan, RADAR_ROLE_BEAT_MS, RADAR_CHEER_FADE_MS, magiTheme: colors => colors, magiInstrument: () => ({}),
     radarMark: (_instrument, role, x, y, size) => calls.push(['radarMark', now, role, x, y, size]),
     magiRadarCloseup: (_instrument, page, age, reduced) => calls.push(['radarCloseup', page, age, reduced]),
-    ART_VIEW, PANEL_FRAME, PANEL_EXTRA, spectrumGrid, createSpectrum, spectrumTrackKey, spectrumOptions, viewerSnapshot, loungePlan, LOUNGE_COOLDOWN,
+    sceneForVisit, ART_VIEW, PANEL_FRAME, PANEL_EXTRA, spectrumGrid, createSpectrum, spectrumTrackKey, spectrumOptions, viewerSnapshot,
     drawTimedLyric, layoutTimedLyric, LYRIC_CREDIT_Y, timedLyric,
     createSystemMonitor:notify=>{let active=false;return{setActive(value){if(value===active)return;active=value;calls.push(['monitor',value]);if(value)notify({status:'warming',readings:[]});},destroy(){active=false;}};},
     requestAnimationFrame: fn => queue(() => fn(now), (Math.floor(now / frameMs) + 1) * frameMs + 0.001),
     cancelAnimationFrame: id => jobs.delete(id), setTimeout: (fn, delay) => queue(fn, now + Math.max(0, delay)), clearTimeout: id => jobs.delete(id),
-    matchMedia: () => reduced, getComputedStyle: () => ({getPropertyValue: () => '#ffffff'}),
+    matchMedia: () => reduced, getComputedStyle: () => ({getPropertyValue: key => css.has(key) ? css.get(key) : key === '--bg-darker' ? '#000000' : key.startsWith('--ansi-') ? '#' + (100000 + Number(key.slice(7))) : '#ffffff'}),
     window: {Worker:!fallback}, devicePixelRatio: 1,
     mount(element,scene,options) {
       const render = scene.default(options), start = now;
@@ -72,7 +88,7 @@ function panel(mode, quote = { text: 'Hello world.', author: 'Test', source: 'Fi
       terminate() {calls.push(['terminate']);}
     },
     document: {documentElement: {}, createElement: () => ({style: {},getContext:()=>ctx,transferControlToOffscreen:()=>({}),remove() {this.isConnected=false;}})},
-    drawGoal: () => calls.push(['goal']), pauseGoalArt:()=>calls.push(['pauseGoal']), setGoalArtVisible:visible=>calls.push(['goalVisible',visible]),
+    drawGoal: (_ctx, ...args) => calls.push(['goal', ...args]),
     alertSound: () => ({play: kind => calls.push(['cue',kind,now]),stop:()=>calls.push(['stopCue']),destroy() {}}),
   });
   const api = vm.runInContext('(' + mountSource + ')', context)(canvas);
@@ -88,7 +104,7 @@ function panel(mode, quote = { text: 'Hello world.', author: 'Test', source: 'Fi
     }
     now = end;
   }
-  return { api, canvas, calls, advance, reduced, changes, jobs, frameInterval:ms=>{frameMs=ms;}, now:()=>now, paints: () => calls.filter(c => c[0] === 'clearRect').length };
+  return { api, canvas, calls, advance, reduced, changes, jobs, css, frameInterval:ms=>{frameMs=ms;}, now:()=>now, paints: () => calls.filter(c => c[0] === 'clearRect').length };
 }
 
 test('clock wakes once per second and invalidates immediately for an alert', () => {
@@ -114,7 +130,7 @@ test('every regular rotation has a full quiet background turn with no panel work
   const p = panel('');
   reachClear(p);
   assert.ok(p.calls.some(c=>c[0]==='terminate'),'art worker was stopped');
-  assert.equal(p.calls.filter(c=>c[0]==='goalVisible').at(-1)[1],false,'goal video is paused');
+
   const before = p.paints();
   const workerBefore = p.calls.filter(c=>c[0]==='worker').length;
   for(let i=0;i<140;i++) {
@@ -295,7 +311,7 @@ test('lyric omissions bridge promptly, then preserve the remaining word interval
   const frame = lastFrame().filter(call => call[0] === 'fillText');
   assert.ok(frame.some(call => call[1] === 'Six'));
   assert.ok(frame.some(call => call[1].includes('Five')));
-  assert.ok(frame.some(call => call[1] === '— Test   ·   Fixture' && call[3] === LYRIC_CREDIT_Y));
+  for (const part of ['— Test', '   ·   Fixture']) assert.ok(frame.some(call => call[1] === part && call[3] === LYRIC_CREDIT_Y));
   assert.ok(frame.some(call => call[1].startsWith('One two')), 'the opening words stay on the same card');
 });
 
@@ -516,7 +532,7 @@ test('exchange visits finish the return while reduced motion keeps the ordinary 
   const p = panel(mode);
   p.api.updateNowPlaying(track);
   const fields = () => p.calls.slice(p.calls.findLastIndex(c => c[0] === 'clearRect'))
-    .filter(c => c[0] === 'drawImage' && c[3] === 147).map(c => [c[1].width, c[2]]);
+    .filter(c => c[0] === 'drawImage' && c[3] === 127).map(c => [c[1].width, c[2]]);
   p.advance(15000);
   assert.equal(fields()[0][0], (track.title.length + 2) * 42, 'the title is still returning, rather than a prematurely restarted artist');
   p.advance(2000);
@@ -582,26 +598,7 @@ test('independent CTA deadlines pause while hidden or covered and do not catch u
   assert.deepEqual(signs(),[CTAS[0],CTAS[1],CTAS[2]]);
 });
 
-test('occasional dashboards select a single layout on each return', () => {
-  const p=panel('',undefined,{cta:Infinity,dashboard:180000,clock:Infinity});
-  p.api.updateInfo({status:'ok',channel:'Example Channel',category:'A Game',title:'A Stream'});
-  p.advance(1000);
-  assert.ok(p.calls.some(c=>c[0]==='fillText' && c[1]==='A Game'));
-  const signs=()=>p.calls.filter(c=>c[0]==='worker' && c[1].options?.text?.startsWith('NOW SHOWING')).map(c=>c[1].options.text);
-  p.advance(179000);
-  assert.deepEqual(signs(),[],'dashboard does not appear early');
-  p.api.updateInfo({status:'ok',channel:'Example Channel',category:'A Game',title:'A Stream'});
-  p.advance(90000);
-  assert.equal(signs().length,1);
-  assert.ok(signs()[0].startsWith('NOW SHOWING · '));
-  p.advance(180000);
-  assert.equal(signs().length,1,'the intervening dashboard uses its wide layout');
-  p.advance(300000);
-  assert.equal(signs().length,2);
-  assert.equal(signs()[1],'NOW SHOWING · Stream title unavailable','stale metadata is labeled honestly');
-});
-
-test('hardware dashboards alternate, reset the regular deadline and cannot starve legacy layouts',()=>{
+test('MAGI alternates transports and preserves the category and title signs',()=>{
  const p=panel('',undefined,{cta:Infinity,dashboard:120000,hardware:60000,legacyDashboard:180000,clock:Infinity},false,15,true);
  const info={status:'ok',live:true,started_at:'2026-11-17T00:00:00Z',title:'Legacy fixture stream',category:'Legacy fixture game',viewer_count:0};
  p.api.updateInfo(info);p.advance(100);
@@ -615,7 +612,6 @@ test('hardware dashboards alternate, reset the regular deadline and cannot starv
   .map(c=>c[1].options.transport);
  assert.ok(decks.length>=3);
  assert.deepEqual(decks,decks.map((_,i)=>i%2?'tape':'disc'),'only visible MAGI visits advance the transport cycle');
- assert.ok(p.calls.some(c=>c[0]==='fillText'&&String(c[1]).includes('Legacy fixture')),'legacy dashboard is not indefinitely deferred by hardware returns');
  assert.ok(p.calls.some(c=>c[0]==='worker'&&c[1].options?.text?.startsWith('NOW SHOWING')),'legacy signs still advance fairly');
  const art=p.calls.filter(c=>c[0]==='worker'&&c[1].surface&&!c[1].options?.skin);assert.ok(art.every(c=>c[1].index!==3),'telemetry is not consumed from the random art bag');
  p.api.destroy();
@@ -629,11 +625,11 @@ test('hardware deadlines pause behind hiding and queued alerts without a catch-u
  p.advance(12000);assert.equal(starts(),2);p.advance(20000);assert.equal(starts(),2);p.api.destroy();
 });
 
-test('ally radar holds the per-appearance aggregate instead of reacting to a first-viewer change',()=>{
+test('legacy hardware pins now follow MAGI live radar updates',()=>{
  const p=panel('dashboard&message=hardware',undefined,PANEL_CADENCE,false,15,true);
  const info={status:'ok',live:true,started_at:'2026-11-17T00:00:00Z',viewer_count:0};p.api.updateInfo(info);p.advance(100);
  const snapshots=()=>p.calls.filter(c=>c[0]==='worker'&&c[1].state?.stream?.radar?.status==='ok').map(c=>c[1].state.stream.radar.count);
- assert.equal(snapshots().at(-1),0);p.api.updateInfo({...info,viewer_count:1});p.advance(100);assert.equal(snapshots().at(-1),0);
+ assert.equal(snapshots().at(-1),0);p.api.updateInfo({...info,viewer_count:1});p.advance(100);assert.equal(snapshots().at(-1),1);
  p.advance(21000);assert.equal(snapshots().at(-1),1,'next appearance takes a fresh aggregate');p.api.destroy();
 });
 test('MAGI refreshes observed contacts with stable anonymous positions; moderation clears remove them',()=>{
@@ -827,10 +823,10 @@ test('console media shares the visible renderer, pauses under visibility/reduced
 });
 
 test('a CTA before the art turn preserves the card already prepared offscreen', () => {
-  const p=panel('',undefined,{cta:45000,dashboard:Infinity,clock:Infinity});
+  const p=panel('',undefined,{cta:45000,dashboard:Infinity,clock:Infinity},false,15,true);
   p.advance(70000);
   const prepared=p.calls.filter(c=>c[0]==='worker' && c[1].index!==undefined).map(c=>c[1].index);
-  assert.deepEqual(prepared,[1,2,1],'prewarmed art, occasional CTA, then the same art card');
+  assert.deepEqual(prepared,[3,1,2,1],'prewarmed art, occasional CTA, then the same art card');
 });
 
 test('a longer art visit finishes after its full visible time, excluding a takeover', () => {
@@ -856,6 +852,131 @@ test('dialogue pauses and page boundaries wake without an incoming event', () =>
   assert.ok(p.calls.some(c => c[0] === 'fillText' && c[1] === 'C'));
 });
 
+test('duels suspend MAGI until both the source and the strip are visible, preserving the visit', () => {
+  const p = panel('', undefined, PANEL_CADENCE, false, 15, true);
+  const monitor = () => p.calls.filter(c => c[0] === 'monitor').map(c => c[1]);
+  const playing = () => p.calls.filter(c => c[0] === 'worker' && 'play' in c[1]).at(-1)[1].play;
+  p.advance(18000);
+  p.api.setRealtime(true);
+  const paints = p.paints();
+  p.advance(12000);
+  p.api.setVisible(false);
+  p.api.setRealtime(false);
+  p.advance(12000);
+  assert.deepEqual(monitor(), [true, false]);
+  assert.equal(playing(), false);
+  assert.equal(p.paints(), paints);
+  p.api.setVisible(true);
+  p.advance(1600);
+  assert.equal(playing(), true);
+  assert.deepEqual(monitor(), [true, false, true]);
+  p.advance(600);
+  assert.deepEqual(monitor(), [true, false, true, false]);
+});
+
+test('promos use visible event time and never spend or restart the underlying visit', () => {
+  const p = panel('', undefined, PANEL_CADENCE, false, 15, true);
+  const monitor = () => p.calls.filter(c => c[0] === 'monitor').map(c => c[1]);
+  p.advance(19000);
+  p.api.setRealtime(true);
+  p.advance(3000);
+  p.api.setVisible(false);
+  p.api.showAlert({kind:'follow', channel:'Fixture'});
+  p.advance(10000);
+  assert.equal(p.api.promoFrame(), undefined);
+  p.api.setVisible(true);
+  const first = p.api.promoFrame();
+  assert.equal(first.name, 'Fixture');
+  assert.ok(!p.canvas.parentElement.classList.contains('raiding'));
+  p.advance(3500);
+  p.api.setVisible(false);
+  p.advance(9000);
+  p.api.setVisible(true);
+  p.advance(1400);
+  assert.equal(p.api.promoFrame(true), first);
+  p.advance(100);
+  assert.equal(p.api.promoFrame(true), undefined);
+  assert.deepEqual(monitor(), [true, false]);
+  assert.equal(p.jobs.size, 0);
+  p.api.setRealtime(false);
+  p.advance(800);
+  assert.deepEqual(monitor(), [true, false, true]);
+  assert.equal(p.calls.filter(c=>c[0]==='cue' && c[1]==='follow').length,1);
+  p.advance(400);
+  assert.deepEqual(monitor(), [true, false, true, false]);
+});
+
+test('promoted gifts retain late rosters and goal payoffs without replaying the full gift', () => {
+  const p = panel('clock');
+  p.api.updateGoals({revision:1,gift:{total:1,target:1},bits:{total:0,target:10}});
+  p.api.setRealtime(true);
+  p.api.showAlert({kind:'gift',channel:'Giver',amount:1,radar_gift:'id',goalReached:true});
+  p.api.showAlert({kind:'raid',channel:'Raid',viewers:42});
+  assert.equal(p.api.promoFrame().name,'Giver');
+  p.advance(4500);
+  p.api.updateGiftRecipient({id:'id',recipients:[{id:'1',name:'Recipient',color:'#aaaaaa'}]});
+  p.advance(510);
+  assert.equal(p.api.promoFrame().count,'42');
+  p.advance(5010);
+  assert.equal(p.api.promoFrame(),undefined);
+  assert.ok(!p.calls.some(c=>c[0]==='radarCloseup'||c[0]==='goal'));
+  p.api.setRealtime(false);
+  p.advance(100);
+  assert.equal(p.calls.find(c=>c[0]==='radarCloseup')[1].person.name,'Recipient');
+  p.advance(8000);
+  assert.ok(p.calls.some(c=>c[0]==='goal'));
+  assert.deepEqual(p.calls.filter(c=>c[0]==='cue'&&['gift','raid'].includes(c[1])).map(c=>c[1]),['gift','raid']);
+});
+
+test('events suspend an in-flight takeover and return unshown alerts to the full queue', () => {
+  const p = panel('clock');
+  const raiding = () => p.canvas.parentElement.classList.contains('raiding');
+  p.api.showAlert({kind:'follow',channel:'First'});
+  p.advance(6000);
+  p.api.setRealtime(true);
+  assert.equal(raiding(),false);
+  p.api.showAlert({kind:'bits',channel:'Second',amount:1});
+  assert.equal(p.api.promoFrame().name,'Second');
+  p.advance(5000);
+  p.api.showAlert({kind:'follow',channel:'Third'});
+  assert.equal(p.api.promoFrame(true),undefined);
+  p.api.setRealtime(false);
+  assert.ok(raiding());
+  p.advance(1500);
+  const cues = () => p.calls.filter(c=>c[0]==='cue').map(c=>c[1]);
+  assert.deepEqual(cues(),['follow','bits']);
+  p.advance(600);
+  assert.deepEqual(cues(),['follow','bits','follow']);
+  p.advance(8100);
+  assert.equal(raiding(),false);
+});
+
+test('a duel holds fallback animation and goal canvas even across a source visibility change', () => {
+  const art = panel('art', undefined, PANEL_CADENCE, true);
+  const frames = () => art.calls.filter(c => c[0] === 'artFrame').length;
+  art.advance(500);
+  art.api.setRealtime(true);
+  const before = frames();
+  art.api.setVisible(false);
+  art.api.setVisible(true);
+  art.advance(25000);
+  assert.equal(frames(), before);
+  art.api.setRealtime(false);
+  art.advance(500);
+  assert.ok(frames() > before);
+  const goal = panel('gift');
+  goal.api.updateGoals({revision:0,gift:{target:10,total:2},bits:{target:1000,total:0}});
+  goal.advance(500);
+  const draws = () => goal.calls.filter(c => c[0] === 'goal').length;
+  const count = draws();
+  goal.api.setRealtime(true);
+  goal.advance(5000);
+  assert.equal(draws(),count);
+  goal.api.setRealtime(false);
+  goal.advance(500);
+  assert.ok(draws()>count);
+});
+
 test('hidden panels stop drawing and resume queued alerts before normal content', () => {
   const p = panel('clock');
   p.advance(100);
@@ -877,7 +998,7 @@ test('hidden panels stop drawing and resume queued alerts before normal content'
 });
 
 test('hiding during a takeover also preserves the underlying dashboard visit', () => {
-  const p = panel('dashboard');
+  const p = panel('dashboard',undefined,PANEL_CADENCE,false,15,true);
   p.advance(100);
   p.api.showAlert({kind:'follow',channel:'Fixture'});
   p.advance(1000);
@@ -886,11 +1007,11 @@ test('hiding during a takeover also preserves the underlying dashboard visit', (
   p.api.setVisible(true);
   p.calls.length = 0;
   p.advance(8000);
-  assert.ok(p.calls.some(call => call[0] === 'fillText' && call[1] === 'Not set'), 'first dashboard layout remains active');
+  assert.ok(p.calls.some(call => call[0] === 'worker'), 'MAGI resumes');
 });
 
 test('stale dashboard stops polling and reduced-motion changes restart animated goals', () => {
-  const dashboard = panel('dashboard');
+  const dashboard = panel('dashboard',undefined,PANEL_CADENCE,false,15,true);
   dashboard.advance(95000);
   const stable = dashboard.paints();
   dashboard.advance(1000);
@@ -904,4 +1025,136 @@ test('stale dashboard stops polling and reduced-motion changes restart animated 
   for (const change of p.changes) change();
   p.advance(100);
   assert.ok(p.paints() > 4);
+});
+
+test('Halo reveals the quote on visible time and gives each credit its own ink', () => {
+  const p = panel('?preview=quote&loop=1&seconds=3');
+  p.advance(180);
+  assert.ok(p.calls.some(c => c[0] === 'fillText' && /^Hel/.test(c[1])));
+  assert.ok(!p.calls.some(c => c[1] === 'Hello world.'));
+  p.api.setVisible(false);
+  p.advance(9000);
+  p.api.setVisible(true);
+  const seen = new Set();
+  for (let i = 0; i < 10; i++) {
+    p.advance(i ? 3020 : 800);
+    const frame = p.calls.slice(p.calls.findLastIndex(c => c[0] === 'clearRect'));
+    const ink = word => frame.find(c => c[0] === 'ink' && c[1] === word)[2];
+    assert.equal(new Set(['Hello world.', '— Test', '   ·   Fixture'].map(ink)).size, 3);
+    seen.add(ink('Hello world.'));
+    assert.ok(frame.some(c => String(c[1]).startsWith('HALO / ')));
+    assert.ok(frame.some(c => c[0] === 'strokeText'));
+    assert.ok(!frame.some(c => c[0] === 'fillRect'));
+  }
+  assert.equal(seen.size, 10);
+  p.api.destroy();
+});
+
+test('ordinary Halo quotes keep their shuffled ink through theme repaints', () => {
+  const p = panel('quote');
+  p.reduced.matches = true;
+  const styles = [];
+  const ink = () => p.calls.findLast(c => c[0] === 'ink' && c[1] === 'Hello world.')[2];
+  for (let i = 0; i < 20; i++) {
+    p.advance(i ? 14900 : 400);
+    styles.push(ink());
+    p.api.updateTheme();
+    p.advance(100);
+    assert.equal(ink(), styles.at(-1));
+  }
+  assert.equal(new Set(styles.slice(0,10)).size,10);
+  assert.equal(new Set(styles.slice(10)).size,10);
+  assert.notEqual(styles[9],styles[10]);
+  assert.ok(!p.calls.some(c => c[0] === 'backing' || String(c[1]).startsWith('HALO / ')));
+  p.api.destroy();
+});
+
+test('Halo keeps authored emphasis distinct from the three pooled colors', () => {
+  const p = panel('quote&quoteInk=fg', { text: 'Keep this accent', author: 'Writer',
+    source: 'Work', accents: { accent: 'amber' } });
+  p.reduced.matches = true;
+  p.advance(500);
+  const ink = word => p.calls.findLast(c => c[0] === 'ink' && c[1] === word)[2];
+  assert.equal(ink('accent'), '#ffffff');
+  assert.equal(new Set(['Keep this ', 'accent', '— Writer', '   ·   Work'].map(ink)).size, 4);
+  p.api.destroy();
+});
+
+test('duel promos keep pending goal changes, combine bursts and freeze the reveal on hide', () => {
+  const p = panel('clock');
+  const snapshot = (revision, total) => ({revision, gift:{total,target:10}, bits:{total:0,target:1000}});
+  p.api.updateGoals(snapshot(0,0));
+  p.api.setRealtime(true);
+  for (let i=1;i<=3;i++) {
+    p.api.updateGoals(snapshot(i,i));
+    p.api.showAlert({kind:'sub',channel:'Pilot'+i,goal:{category:'gift',before:i-1,total:i,revision:i}});
+    assert.equal(p.api.promoFrame().name,'Pilot'+i);
+    p.advance(5100);
+  }
+  const draws = () => p.calls.filter(c=>c[0]==='goal');
+  assert.equal(draws().length,0);
+  p.api.setRealtime(false);
+  p.advance(300);
+  const last=draws().at(-1);
+  assert.equal(last[1],'gift');
+  assert.equal(last[4].before,0);
+  assert.equal(last[4].total,3);
+  p.api.setVisible(false);
+  p.advance(20000);
+  assert.equal(draws().at(-1),last);
+  p.api.setVisible(true);
+  p.advance(100);
+  assert.ok(draws().at(-1)[3]<0.5);
+  p.advance(5200);
+  assert.ok(!p.canvas.parentElement.classList.contains('raiding'));
+});
+
+test('a delayed cheer uses its own contribution and reset retires earlier animations', () => {
+  const p = panel('clock');
+  const snapshot = (revision,total,resetRevision=0) =>
+    ({revision,resetRevision,gift:{target:10,total:0},bits:{target:1000,total}});
+  p.api.updateGoals(snapshot(1,20));
+  p.api.updateGoals(snapshot(2,95));
+  const event = {kind:'bits',channel:'Signal',amount:75,goal:{category:'bits',before:20,total:95,revision:2}};
+  p.api.showAlert(event);
+  p.api.updateGoals(snapshot(3,200));
+  p.advance(8200);
+  const draws = () => p.calls.filter(c=>c[0]==='goal');
+  assert.equal(draws().at(-1)[4].total,95);
+  assert.equal(draws().at(-1)[4].name,'Signal');
+  const count=draws().length;
+  p.api.updateGoals(snapshot(4,0,4));
+  p.advance(100);
+  assert.equal(draws().length,count);
+  assert.ok(!p.canvas.parentElement.classList.contains('raiding'));
+  p.api.resetGoals();
+  p.api.updateGoals(snapshot(5,12,4));
+  p.api.showAlert(event);
+  p.advance(8400);
+  assert.equal(draws().length,count);
+});
+
+test('a late theme rebuilds a pinned shop once with the original seed', () => {
+  const p=panel('art&scene=tokyo-rain&artSeed=4');
+  const starts=()=>p.calls.filter(c=>c[0]==='worker' && c[1].surface).map(c=>c[1].options);
+  p.advance(200);
+  assert.equal(starts().length,1);
+  p.css.set('--cyan','#77aadd');
+  p.api.updateTheme();
+  p.advance(200);
+  assert.equal(starts().length,2);
+  assert.equal(starts()[1].seed,4);
+  assert.equal(starts()[1].inks[0],'#77aadd');
+  p.api.updateTheme();
+  p.advance(200);
+  assert.equal(starts().length,2);
+  p.api.destroy();
+});
+
+test('a pinned looping scene keeps its clock across the normal 15-second boundary', () => {
+  const p=panel('art&scene=spare');
+  p.advance(31000);
+  assert.equal(p.calls.filter(c=>c[0]==='worker' && c[1].surface).length,1);
+  assert.equal(p.calls.filter(c=>c[0]==='terminate').length,0);
+  p.api.destroy();
 });

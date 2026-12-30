@@ -4,7 +4,7 @@ export const meta = {
     name: "aurora fjord",
     category: "scenes",
     note: "aurora curtains rippling over a still fjord, a cabin lit on the shore",
-    cols: 200,
+    cols: 360,
     rows: 100,
     cell: 1,
     fps: 15,
@@ -21,16 +21,17 @@ export const meta = {
         "#eef3ff",
     ],
 };
-const W = 200, H = 100;
+const W = meta.cols, H = 100;
+const OFFSET = 80; // Original mountain coordinates are relative to the center 200 columns.
 const WL = 62; // the waterline
 const DOTS = " ·•●";
 const COVER = [0, 0.3, 0.6, 1];
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
 const AIR = 0, NEAR = 1, FAR = 2, SHORE = 3, WALL = 4, ROOF = 5, PANE = 6, TREE = 7, DOOR = 8;
-const CAB = [142, 161]; // the cabin's walls, x from and to
-const PANES = [[145, 148], [156, 159]];
-const DOOR_X = [150, 152];
-const LAMPS = [[147, 1], [158, 0.8]]; // pane centres and their strength
+const CAB = [222, 241]; // cabin walls
+const PANES = [[225, 228], [236, 239]];
+const DOOR_X = [230, 232];
+const LAMPS = [[227, 1], [238, 0.8]]; // pane centres and their strength
 function hash(x, y) {
     let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263);
     h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -104,14 +105,14 @@ export default function auroraFjord() {
     const rim = new Float32Array(N); // aurora light caught on ridgelines and treetops
     const nearTop = new Float32Array(W), farTop = new Float32Array(W), peakX = new Float32Array(W);
     for (let x = 0; x < W; x++) {
-        const [hl, pl] = range(x + 0.5, LEFT, 3.1, 4);
-        const [hr, pr] = range(x + 0.5, RIGHT, 7.7, 4);
-        const [hd] = range(x + 0.5, DISTANT, 11.3, 2.2);
+        const [hl, pl] = range(x - OFFSET + 0.5, LEFT, 3.1, 4);
+        const [hr, pr] = range(x - OFFSET + 0.5, RIGHT, 7.7, 4);
+        const [hd] = range(x - OFFSET + 0.5, DISTANT, 11.3, 2.2);
         nearTop[x] = WL - Math.max(hl, hr, 0);
-        peakX[x] = hl > hr ? pl : pr;
+        peakX[x] = OFFSET + (hl > hr ? pl : pr);
         farTop[x] = WL - Math.max(hd, 0);
     }
-    const shoreTop = (x) => WL - 2.2 * smooth(134, 140, x) * smooth(178, 168, x) - 0.6 * noise(x * 0.3, 2);
+    const shoreTop = (x) => WL - 2.2 * smooth(214, 220, x) * smooth(258, 248, x) - 0.6 * noise(x * 0.3, 2);
     const cabBase = WL - 2.2;
     for (let r = 0; r < WL; r++) {
         for (let x = 0; x < W; x++) {
@@ -126,7 +127,7 @@ export default function auroraFjord() {
                 // Faces turned toward the fjord catch the aurora; the ridge between
                 // the faces wanders as it comes down from the peak.
                 const ridge = px + (depth + 1) * 0.6 * (noise(y * 0.1, px) - 0.5);
-                const inward = px < 100 ? 1 : -1;
+                const inward = px < W / 2 ? 1 : -1;
                 const face = smooth(-4, 4, (x + 0.5 - ridge) * inward);
                 // ribs and couloirs running down the fall line, each with a lit side
                 const u = x + depth * 0.45 * Math.sign(side || 1);
@@ -136,7 +137,7 @@ export default function auroraFjord() {
                 const reach = 3 + height * (0.62 + 0.42 * rib(u + 40));
                 const streak = smooth(0.56, 0.64, fbm(u * 0.32, y * 0.035 + px, 3)) * smooth(1, 5, depth);
                 // a stand of spruce climbing the slope behind the cabin, jagged on top
-                const cx = x + 0.5 - 152;
+                const cx = x + 0.5 - 232;
                 const wood = WL - 18.5 + 9 * (cx / 19) ** 2 + 1.5 * (noise(x * 0.7, 9) - 0.5) - 2.6 * hash(x, 77) * ((x & 1) ? 1 : 0.3);
                 const snow = smooth(reach + 1.6, reach - 1.6, depth) * (1 - smooth(WL - 3, WL - 0.5, y)) * (1 - 0.5 * streak);
                 const lit = clamp(0.35 + 0.55 * face + grad * 0.5);
@@ -168,7 +169,7 @@ export default function auroraFjord() {
                 rec[k] = 0.2 + 0.3 * snow;
             }
             // the shelf the cabin stands on, snowed over
-            if (x > 132 && x < 180 && y >= shoreTop(x)) {
+            if (x > 212 && x < 260 && y >= shoreTop(x)) {
                 mat[k] = SHORE;
                 const f = 0.6 + 0.3 * fbm(x * 0.3, y * 0.5, 2);
                 sr[k] = 0.26 * f, sg[k] = 0.3 * f, sb[k] = 0.42 * f;
@@ -202,14 +203,26 @@ export default function auroraFjord() {
     const solid = (k) => mat[k] === WALL || mat[k] === ROOF || mat[k] === PANE || mat[k] === DOOR || mat[k] === SHORE;
     for (let x = -1; x < W + 2;) {
         const h = hash(Math.floor(x * 7), 21);
-        const open = smooth(96, 80, x) + smooth(122, 136, x);
-        const onShelf = x > 132 && x < 180;
-        if (open > 0.05 && !(x > 136 && x < 166)) {
+        const open = smooth(176, 160, x) + smooth(202, 216, x);
+        const onShelf = x > 212 && x < 260;
+        if (open > 0.05 && !(x > 216 && x < 246)) {
             const th = (3.2 + hash(Math.floor(x * 3), 5) * 3 + (hash(Math.floor(x * 5), 8) > 0.7 ? 2.4 : 0)) * Math.min(1, open) * (onShelf ? 0.7 : 1);
             if (th > 1.5)
                 spruce(x + hash(Math.floor(x), 2), th, 1 + hash(Math.floor(x), 4) * 0.6, onShelf ? shoreTop(x) - 0.4 : WL + 0.3, onShelf ? solid : null);
         }
         x += 2 + 2.2 * h;
+    }
+    // Foreground groves share the treeline shading and reflect in the water.
+    for (const x of [7,14,19,58,65,309,315,327,342,349,355])
+        spruce(x,8+hash(x,9)*8,2+hash(x,3)*1.5,WL,null);
+    for (let x=23; x<52; x++) {
+        const post=x===25 || x===40 || x===50;
+        for(let r=post?WL-5:WL-2;r<WL;r++) {
+            const k=r*W+x, snow=r===(post?WL-5:WL-2);
+            mat[k]=SHORE;
+            sr[k]=snow?.39:.12; sg[k]=snow?.53:.105; sb[k]=snow?.65:.11;
+            rec[k]=.4; rim[k]=snow?.5:0;
+        }
     }
     // The cabin: red boards, a snowed roof, two warm panes, a door, a chimney.
     const eave = cabBase - 7;
@@ -255,7 +268,7 @@ export default function auroraFjord() {
         }
     }
     // a few spruce on the shelf, beside the cabin
-    for (const [tx, th] of [[134, 7], [137.8, 10], [166.5, 9], [170, 6], [174.5, 8]]) {
+    for (const [tx, th] of [[214, 7], [217.8, 10], [246.5, 9], [250, 6], [254.5, 8]]) {
         spruce(tx, th, 2.2, shoreTop(tx) + 0.5, (k) => mat[k] === WALL || mat[k] === ROOF || mat[k] === PANE || mat[k] === DOOR);
     }
     // the warm light the panes throw on the snow and the air around them
@@ -307,7 +320,7 @@ export default function auroraFjord() {
         light.update(t);
         // --- the curtains -------------------------------------------------------
         for (let x=0;x<W;x++) {
-          const column=light.column(x);
+          const column=light.column(x - OFFSET);
           baseA[x]=column.base; tallA[x]=column.height; envA[x]=column.envelope;
           baseB[x]=column.behind; envB[x]=column.rear;
         }
@@ -329,7 +342,7 @@ export default function auroraFjord() {
                 const m = mat[k];
                 let cr, cg, cb;
                 if (m === AIR) {
-                    [cr,cg,cb]=light.at(x,y);
+                    [cr,cg,cb]=light.at(x - OFFSET,y);
                     const a=envA[x];
                     const st = star[k];
                     if (st > 0) {
@@ -408,7 +421,7 @@ export default function auroraFjord() {
                         cr += e * 0.6, cg += e * 0.85, cb += e;
                     }
                     // the lamplight laid on the water as a broken golden road
-                    if (dw < 14 && x > 138 && x < 166) {
+                    if (dw < 14 && x > 218 && x < 246) {
                         const rip = noise(x * 0.5 - t * 0.2, r * 1.4 - t * 1.5);
                         for (const [lx, s] of LAMPS) {
                             const lw = 1 + dw * 0.1;
@@ -416,6 +429,9 @@ export default function auroraFjord() {
                             const g = Math.exp(-q * q) * Math.exp(-dw / 8) * smooth(0.3, 0.65, rip) * s * 1.6 * flick;
                             cr += g, cg += g * 0.68, cb += g * 0.28;
                         }
+                    }
+                    if (dw < 5 && (x===25 || x===40 || x===50)) {
+                        cr=.09; cg=.075; cb=.08;
                     }
                     floor = sky ? 0.07 * deep : 0.03;
                     fade = smooth(H + 3, H - 12, y);

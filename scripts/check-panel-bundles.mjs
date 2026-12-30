@@ -11,7 +11,7 @@ const targets = [
 ];
 await Promise.all(targets.map(async ({ entry, output, globalName }) => {
   const result = await build({ absWorkingDir: root, entryPoints: [entry], outfile: output,
-    bundle: true, format: 'iife', globalName, write: false, logLevel: 'silent' });
+    bundle: true, preserveSymlinks: true, format: 'iife', globalName, write: false, logLevel: 'silent' });
   const expected = await readFile(new URL('../' + output, import.meta.url));
   if (!expected.equals(Buffer.from(result.outputFiles[0].contents))) {
     console.error(`${output} is stale. Run npm run build:panel.`);

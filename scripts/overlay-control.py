@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Submit a local test alert or effect without exposing its control token."""
+"""Control local alerts, effects or stream goals without exposing its control token."""
 import argparse
 import ipaddress
 import json
@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('action', choices=['alert', 'ttfx'])
+parser.add_argument('action', choices=['alert', 'ttfx', 'goals'])
 parser.add_argument('payload', help='JSON request object')
 parser.add_argument('--url', default='http://127.0.0.1:8787')
 args = parser.parse_args()

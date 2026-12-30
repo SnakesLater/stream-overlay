@@ -72,9 +72,9 @@ test('renderer caches two field images, clips motion to the bottom row and provi
   assert.equal(seconds, p.seconds);
   for (let i = 0; i < 10; i++) renderer.draw(ctx, Array(48).fill(0), 1 / 60, 1 + i / 60, false);
   assert.equal(surfaces, 4, 'two finished monochrome field images and two temporary masks are baked once');
-  assert.deepEqual(clips[0], [46, 147, 1806, 56]);
+  assert.deepEqual(clips[0], [46, 127, 1806, 56]);
   assert.equal(images[0][1], 46, 'artist rests at the left');
-  assert.equal(images[0][2], 147, 'same bottom baseline as other one-row text');
+  assert.equal(images[0][2], 127, 'same bottom baseline as other one-row text');
   const count = surfaces;
   renderer.draw(ctx, Array(48).fill(0), 1 / 60, p.artistHold + 1, false);
   assert.equal(surfaces, count, 'moving text reuses cached images');
@@ -84,7 +84,7 @@ test('renderer caches two field images, clips motion to the bottom row and provi
   renderer.draw(ctx, Array(48).fill(0), 0, 2, true);
   assert.equal(images.length, 1);
   assert.deepEqual(renderer.describe().placements, ['bottom-center']);
-  assert.equal(images[0][0].height, 112, 'reduced motion shows both fields on two static rows');
+  assert.equal(images[0][0].height, 103, 'reduced motion shows both fields on two static rows');
   assert.equal(renderer.describe().activeTextMotion, 'static');
   assert.equal(renderer.describe().textColor, colors.amber);
   assert.equal(surfaces, 6, 'at most three finished text images are needed with both paths used');

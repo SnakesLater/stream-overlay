@@ -3,7 +3,7 @@ export const CTAS = [
   'Say hello in chat!',
   'Subscribing unlocks emotes and my gratitude',
 ];
-export const HARDWARE_SKINS=Object.freeze(['cockpit','hardware','cyberdeck']);
+export const HARDWARE_SKINS=Object.freeze(['cockpit']);
 
 export const isConsoleSkin = skin => skin === 'cockpit' || skin === 'cockpit-cassette';
 export const isHardwareSkin = skin => skin === 'cockpit-classic' || isConsoleSkin(skin) || HARDWARE_SKINS.includes(skin);
@@ -15,8 +15,7 @@ export function marqueeForVisit(visit) {
 }
 
 export function dashboardForVisit(visit, info = {}, requested) {
-  const layouts = ['summary', 'category', 'wide', 'title'];
-  const kind = isHardwareSkin(requested) ? requested : layouts.includes(requested) ? requested : layouts[visit % layouts.length];
+  const kind = requested === 'category' || requested === 'title' ? requested : 'cockpit';
   const available = info.status === 'ok';
   const channel = info.channel?.toUpperCase();
   const text = kind === 'category'

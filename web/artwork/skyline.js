@@ -153,7 +153,8 @@ export default function skyline() {
             }
         }
     };
-    return (t) => {
+    return (t,{color}={}) => {
+        color?.fill(0);
         clock += Math.min(Math.max(t - clock, 0), 1);
         advance(clock);
         for (let r = 0; r < rows; r++)
@@ -164,6 +165,7 @@ export default function skyline() {
         const glow = new Array(cols).fill(0); // lit panes low enough to reach the water
         shown.forEach(([r, c, far], i) => {
             grid[r][c] = far ? (lit[i] ? "▓" : "░") : lit[i] ? "▀" : "·";
+            if (color) color[r*cols+c]=far ? 2 : lit[i] ? 1 : 0;
             if (lit[i] && !far && r > BASE - 4)
                 glow[c] = Math.max(glow[c], r - (BASE - 4));
         });
@@ -171,8 +173,11 @@ export default function skyline() {
         for (const [r, c] of stars)
             if (c < cols && grid[r][c] === " ")
                 put(c, r, Math.sin(clock * 1.3 + c * 2) > 0.7 ? "+" : "·");
-        for (const [r, c, g] of moon)
-            put(c, r, g);
+        for (const [r,c,g] of moon) {
+            put(c,r,g);
+            if (color) color[r*cols+c]=1;
+        }
+        if (color) color[light[0]*cols+light[1]]=1;
         put(light[1], light[0], clock % 1.6 < 0.4 ? "*" : "·");
         // The embankment, then the water: under each low light and under the
         // moon, a streak running straight down, broken by ripples and thinning
@@ -183,6 +188,7 @@ export default function skyline() {
             for (let c = 0; c < cols; c++) {
                 const ripple = Math.sin(c * 1.7 + k * 2.3 - clock * 3.1) + 0.6 * Math.sin(c * 0.53 - k * 1.3 + clock * 1.9);
                 const m = Math.abs(c + 0.5 - (mx - 1)) < 2.8 - k * 0.45;
+                if(color && (glow[c] || m)) color[(BASE+k)*cols+c]=1;
                 if (m && ripple > -1.1 + k * 0.35)
                     put(c, BASE + k, k < 2 ? "═" : k < 3 ? "=" : "-");
                 else if (glow[c] && ripple > -0.9 + k * 0.45 - glow[c] * 0.2)

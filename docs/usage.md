@@ -7,8 +7,14 @@ Start the local server, then append a query to `http://127.0.0.1:8787/`.
 | View | Query |
 |---|---|
 | Regular panel | `?panel=dashboard`, `spectrum`, `clock`, `quote` or `marquee` |
+| Halo quote loop | `?preview=quote&loop=1&seconds=8` cycles passages with fresh body, author and title colors with the usual reveal and hold. |
+| Quote palette pin | `?panel=quote&quoteInk=color11` requests a body color from the pool. Author and title still vary. |
 | Timed lyric preview | `?panel=quote&song=Demo&lyricMarker=star` (also `ring`, `diamond`, `heart`) |
-| Goal | `?panel=bits` or `?panel=gift` |
+| Stream goals | `?panel=bits` or `?panel=gift` for the wall or fleet. `?panel=goal` alternates both. |
+| Sample arrivals | `?panel=goal&preview=goals&sound=off` loops both animations. Use `panel=gift` or `panel=bits` for one board. |
+| Morse code | `?panel=art&scene=morse&artSeed=0` shows HELLO then WORLD, each letter above its code. |
+| Maze | `?panel=art&scene=maze&artSeed=0` gives viewers 20 seconds to solve a 63×7 puzzle. |
+| Night Highway | `?panel=art&scene=night-highway&artSeed=0` alternates a motel and a fuel stop every six seconds. |
 | Pinned artwork | `?panel=art&scene=tokyo-rain` |
 | Combined volcano/prism | `?panel=art&scene=caldera-prism` |
 | Reproducible space title | `?panel=art&scene=earthrise&artSeed=0` |
@@ -17,19 +23,13 @@ Start the local server, then append a query to `http://127.0.0.1:8787/`.
 | Audible alert sequence | `?panel=dashboard&message=cockpit&preview=all` (click in the page once if autoplay is blocked) |
 | Radar alert close-ups | `?panel=dashboard&message=cockpit&preview=resub&sound=off` (also `bits`, `gift`, `gift-single`, `sub`, `follow`) |
 | Marquee variant | `?panel=marquee&message=listening` (also `category`, `title`, `cta`) |
-| Dashboard sign | `?panel=dashboard&message=category` or `title` (also `summary`, `wide`) |
+| Dashboard sign | `?panel=dashboard&message=category` or `title` |
 | Background only | `?panel=background` |
 | Color TV wall | `?panel=art&scene=tv-wall&artSeed=0` (also `tv-static`) |
-| Mecha hardware dashboard | `?panel=art&scene=gauge` (also `system-monitor`) |
-| Occasional hardware dashboard | `?panel=dashboard&message=hardware` |
-| Afterhours Cyberdeck dashboard | `?panel=dashboard&message=cyberdeck` |
 | Lagrang3 MAGI cockpit | `?panel=dashboard&message=cockpit` (also `?panel=art&scene=gauge&skin=cockpit`) |
-| Saved cassette cockpit | `?panel=dashboard&message=cockpit-cassette` (also `skin=cockpit-cassette` on gauge art pins) |
-| Saved curved-bay cockpit | `?panel=dashboard&message=cockpit-classic` (also `skin=cockpit-classic` on gauge art pins) |
 | Live-motion radar demo | `?panel=dashboard&message=cockpit&preview=radar&sound=off` (page-local fictional contacts and events) |
 | Local COMM demo | `?panel=dashboard&message=cockpit&preview=comm` (clearly marked fictional events) |
-| Lava Lounge | `?panel=art&scene=lava-lounge&artSeed=4&sound=off` (also `lava-wall`) |
-| Forced Lounge reaction | Add `reaction=enthusiastic` or `disapproving` to that scene |
+| Lava lamps | `?panel=art&scene=lava-wall` (also `lava-lounge`) |
 | Composed spectrum | `?panel=spectrum` |
 | Bar thickness | `?panel=spectrum&bars=thick` (or `thin`) |
 | Motion layout | `?panel=spectrum&layout=mirror` (also `normal`, `peaks`, `mirror-peaks`) |
@@ -45,22 +45,41 @@ Start the local server, then append a query to `http://127.0.0.1:8787/`.
 | Reproducible choices | `?panel=spectrum&spectrumSeed=4` |
 | Spectrum alignment guides | `?panel=spectrum&bars=thick&grid=1` |
 
+Halo shades only the letters. Each passage keeps its author, work and body
+colors through interruptions. Each visit draws three distinct colors from the active
+Omarchy foreground and slots 1, 3, 4, 5, 6, 10, 11, 12 and 14. Authored
+accents and speaker colors take priority. Timed words and dialogue
+retain their own cues and emphasis.
+
 The old `salt-flat` and `volcano-night` artwork pins both open the combined
 card. `artSeed` fixes per-appearance choices for inspection. Normal visits
 choose a new seed. Local previews do not add to live goal totals.
 
+Sparse scenes leave the terminal background visible. Landscapes span the
+strip with lighting chosen per visit. For the original lighting, try
+`?panel=art&scene=snow-train&artSeed=0`.
+
+## MAGI stream goals
+
+New subs and resubs each bring one defender. Gift batches bring a wing
+and count each gift once. The fleet stays on patrol between arrivals.
+Cheers launch a named ball at up to 250 bricks. At the default 1,000 Bits,
+each brick takes four Bits. Partial damage carries forward. Large cheers
+break clusters, and the counter includes contributions above the target.
+
+[Set targets or reset between streams](local-control.md#stream-goals).
+Progress persists across restarts and midnight. During a duel, banners
+show incoming alerts and the board animation waits until the strip is free.
+Reduced motion displays the settled board.
+
+Try [a five-ship wing](http://localhost:8787/?panel=gift&preview=goals&before=3&amount=5&sound=off)
+or [a wall clear](http://localhost:8787/?panel=bits&preview=goals&target=1000&before=925&amount=75&sound=off).
+`before`, `amount` and `target` affect only the sample board.
+
 ## Cockpits and telemetry
 
-Mobile Suit Diagnostics and Afterhours Cyberdeck use five hardware modules in
-the existing strip, beside compact NET and STREAM modules: GPU, CPU, PWR, RAM
-and MEM / STORAGE. GPU keeps AMD and NVIDIA
-together with separate loads, optional temperatures and VRAM use. CPU contains
-load, package temperature and logical-thread activity. PWR contains battery
-level, charge/discharge state and battery watts. RAM shows used/total capacity
-and allocation; MEM shows the home filesystem's capacity and available space,
-plus measured volume I/O. It is not a second RAM reading or whole-disk inventory.
-
-The hardware dashboards follow live theme roles. Values update
+MAGI is the only overlay dashboard. Older dashboard and gauge pins open MAGI.
+The instruments follow live theme roles. Values update
 about once a second while visible. Hidden/covered/off-card views stop polling;
 reduced motion retains live values without decorative animation. Warming, ASLEEP, N/A and stale states
 stay explicit. NVIDIA uses optional in-process NVML only for an already-active
@@ -139,12 +158,8 @@ metadata refresh supplies the count; no extra Twitch poll is added. See the
 The rotation includes nine extended scenery cards. Tokyo shows the full
 original alley at its natural aspect ratio between rental/skate storefronts.
 Fjord shares its curtain field across the sky and reflections. Highway, Prism,
-Desert, Storm, Ghats and Orbit have their authored extensions. Lava Lounge is
-one 72-second card with the bottom three shelves, exact neon lettering, cat,
-patrons and seeded dialogue. Rare reactions use a 5% boundary roll and three
-intervening appearances of cooldown; forced reaction URLs preview the complete
-sequences. These timing/rarity values are implementation defaults. New motion
-and cues pause with the existing controls; `sound=off` also mutes the Lounge.
+Desert, Storm, Ghats and Orbit have their authored extensions. The lava wall uses a continuous field of animated dot lamps.
+The default TTFX rotation omits `waves`. Set `TTFX_EFFECT=waves` to select it explicitly.
 Takeovers use separate rhythms, pitch ranges and waveforms. The MAGI radar
 adds distinct cues at a follower or subscriber upgrade, the start of a cheer
 accent, or a gift handoff. `sound=off` mutes all overlay cues.
@@ -157,10 +172,9 @@ Source, use Interact to test sound and route it through OBS if needed.
 
 ## Automatic rotation
 
-The regular rotation includes a full 15-second background-only turn. Hardware
-opens the session and returns about every 15 visible minutes, cycling the
-Lagrang3, saved mecha and Cyberdeck. Older Twitch information layouts and NOW SHOWING signs
-return about every 29 minutes, with a fairness timer to preserve all four.
+The regular rotation includes a full 15-second background-only turn. MAGI
+opens the session and returns about every 15 visible minutes. Category and
+title signs alternate about every 29 visible minutes.
 Each hardware visit resets the regular Twitch deadline. CTAs appear about
 every 20 minutes and clocks about every 45. Hidden/covered time pauses these
 timers; due visits wait for a safe boundary. Intervals
@@ -251,10 +265,6 @@ an impossible pinned combination can override the automatic contrast guard.
 Older `variant=` bookmarks still constrain the spectrum. The `classic*`
 aliases use thick bars and the corresponding layout.
 
-Goal totals and leaders last for one server launch. Browser refreshes retain
-them; a server restart resets them. Preserve active-stream state when
-planning a restart.
-
 ## Runtime settings
 
 | Setting | Purpose |
@@ -262,7 +272,7 @@ planning a restart.
 | `OVERLAY_LISTEN_ADDR` | Select a loopback test listener. |
 | `OVERLAY_THEME_FILE` | Watch a custom TOML palette. See [platform setup](platforms.md). |
 | `TTFX_AMBIENT=0` | Disable the ambient terminal effect. |
-| `TTFX_EFFECTS` or `TTFX_EFFECT` | Select a comma-separated rotation or one background effect. |
+| `TTFX_EFFECTS` or `TTFX_EFFECT` | Use nonempty list entries, then a nonblank single effect, then the default rotation. |
 | `TTFX_TEXT` | Supply custom effect text. |
 | `TTFX_AUDIO_GAIN` | Set spectrum gain. The default is 5. |
 | `TTFX_MPRIS_PLAYER` | Prefer a player by its MPRIS suffix. |
@@ -273,7 +283,7 @@ stream metadata arrives. To customize the built-in callouts, edit `CTAS` in
 
 ## Chat emote faceoff
 
-Use `!3VE Kappa @chatter` to challenge from the left or
+Use `!3VE Kappa @chatter` (also `!3V3`) to challenge from the left or
 `!EV3 Kappa @chatter` from the right. Replace Kappa with a recognized emote.
 The opponent uses their most recent emote seen by the overlay. Choose
 different emotes.
@@ -284,10 +294,55 @@ with both emotes earns zero points. The beam fight replays charge votes
 at their original offsets. Votes during **NOW KITH!** launch at first contact,
 and eligible votes count until the final bell.
 
-Open `/?preview=faceoff` for a scripted comeback and reload to replay.
-The replay uses fictional fighters. Live rounds use the emotes delivered by chat.
-Add `&faceoffStyle=ascii` for terminal art with glyph beams. The default
-canyon style uses each player's chat color for their fighter. Set
-`faceoffSeconds` on the overlay URL for a shorter or longer voting countdown
-(3–30 seconds, default 9). A winning lead reversal adds a DUEL recap to that
+[Replay MAGI Emote Overdrive](http://localhost:8787/?preview=faceoff) for a
+scripted comeback. Reload to replay. The fighters and records are fictional.
+The preview never registers for real duels or changes the standings.
+
+[Loop randomized faceoffs](http://localhost:8787/?preview=faceoff&loop=1)
+to change the emotes and bodies after each result. The winners shuffle in
+groups of four with two wins per side. The fictional records follow Echo
+and Relay until reload. Add `&faceoffSeconds=3` for shorter rounds.
+
+The looping Overdrive preview also demonstrates a championship belt and
+consecutive wins. The champion opens on a three-win streak and defends
+in the first round. Beating the champion takes the belt and starts a new
+streak at one. Neither the title nor the streak is saved or used in live duels.
+
+Live Overdrive duels and the preview loop each shuffle Sunset Canyon, Tokyo
+Rain, Aurora Fjord, Caldera Prism and Edge Orbit once per five rounds.
+The server picks one arena per accepted challenge for all viewers. Previews
+have their own rotation. Pin a preview setting with
+`&arena=sunset-canyon`, `&arena=tokyo-rain`, `&arena=aurora-fjord`,
+`&arena=caldera-prism` or `&arena=edge-orbit`. The one-shot preview defaults
+to Sunset Canyon, which also serves as the fallback for unavailable scenery.
+
+Overdrive draws two different builds per round. One in four matchups adds a
+tail to one fighter. Reload the preview to shuffle, or compare the fixed
+[standard and heavy](http://localhost:8787/?preview=faceoff&bodies=armor)
+and [agile and compact](http://localhost:8787/?preview=faceoff&bodies=tail)
+previews. The latter shows the optional tail on the agile fighter.
+
+The default challenge and result screens show lifetime wins, losses and draws
+for each chatter. The middle shows their head-to-head wins by side and shared
+draws. The result includes the finished round. A scored tie counts as a draw.
+A 0–0 round is void. Tracking starts with the first live duel on this build.
+The server stores pair totals by Twitch user ID in the private, gitignored
+`.faceoff-records.local.json` and reconstructs lifetime totals on startup.
+
+[Watch the promo banner tour](http://localhost:8787/?preview=faceoff&loop=1&promo=all&faceoffSeconds=4&sound=off).
+Use `promo=follow`, `sub`, `resub`, `gift`, `gift-single`, `bits`, `redemption`
+or `raid` to repeat a single example. These fictional alerts never update
+goals, contacts or standings. Remove `sound=off` and click to hear the cues.
+
+During a duel, two five-second banners identify the supporter and show the
+contribution. The introduction rotates. Votes and scores stay on schedule.
+A late banner can hold the final verdict briefly. Alerts already on screen
+pause and resume afterward. Radar updates and goal celebrations follow the
+duel without repeating the full alert. Normal panels keep full takeovers.
+
+Keep a normal unpinned overlay open to accept challenges. Live rounds use
+chat emotes. Add `&faceoffStyle=ascii` or `&faceoffStyle=canyon` to the preview
+URL for the original styles. Use `faceoffSeconds` to set the countdown
+(3–30 seconds, default 9). If several normal overlays are open, the first
+connected one sets the countdown for each new match. A winning lead reversal adds a DUEL recap to that
 page's COMM feed.

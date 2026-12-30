@@ -163,13 +163,16 @@ export function panorama(piece, { kind, top, rows, horizon = 64,
           const span = capWidths[side];
           const u = clamp(distance / Math.min(custom ? (custom.seam ?? 3) : 10, span - 1 || 1));
           const blend = u * u * (3 - 2 * u), cross = clamp(distance / 4);
+          // Fade isolated edge stars into a six-cell average before the
+          // authored sky takes over. Keep the first column exact.
+          const soften = custom && (kind === 'desert' || kind === 'orbit') ? cross : 0;
           const carry = 0.06 + 0.29 * (1 - distance / Math.max(1, span - 1)) ** 2;
           const lava = kind === 'lava' ? lavaMaterial(x - left, y + top) : null;
           const base = custom?.sample(x - left, y + top) ?? lava?.color ?? sideColor(x, y);
           endPixels.push({ x, y, side, distance, lava, base,
             dither: (hash(x - left, y + top) - 0.5) / 24,
-            nativeWeight: custom ? 1 - blend : (1 - blend) * (1 - cross),
-            edgeWeight: custom ? 0 : (1 - blend) * cross + blend * carry,
+            nativeWeight: custom ? (1 - blend) * (1 - soften) : (1 - blend) * (1 - cross),
+            edgeWeight: custom ? (1 - blend) * soften : (1 - blend) * cross + blend * carry,
             baseWeight: custom ? blend : blend * (1 - carry) });
         }
       }

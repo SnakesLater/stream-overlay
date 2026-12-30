@@ -54,14 +54,30 @@ export function createSpectrum(makeCanvas, options = {}) {
     }
     return reduced ? readingSeconds : totalSeconds;
   }
+  // Three gaps fit between the protected outer TTFX rows. A centered
+  // pair straddles the middle gap. All other pairs use adjacent gaps.
+  function creditLayout(page) {
+    const step = gridRef.rowPitch ?? 47;
+    // The background is bottom-aligned. At the native 47px pitch the
+    // third gap from the bottom is at stage y=950 (local y=108).
+    const middle = 108 + 3 * (47 - step);
+    const pair = page.rows.length === 2;
+    const centered = page.placement === 'center';
+    const first = page.placement.startsWith('top-') || (centered && pair) ? -1
+      : centered || pair ? 0 : 1;
+    const stride = centered && pair ? 2 * step : step;
+    const pad = gridRef.cells === 2 ? 28 : 22;
+    return { y: middle + first * step - pad, stride, pad, height: 2 * pad + (pair ? stride : 0) };
+  }
   function label(pageIndex) {
     if (labels.has(pageIndex)) return labels.get(pageIndex);
     const field = typeof pageIndex === 'string' ? exchange[pageIndex] : null;
     const page = field ? { rows: [field], placement: 'bottom-left' } : pages[pageIndex];
-    const grid = gridRef, columns = field ? field.length : grid.creditColumns, thick = grid.inset === 4, height = thick ? 56 : 44;
+    const grid = gridRef, columns = field ? field.length : grid.creditColumns, thick = grid.cells === 2;
+    const { y, height, stride, pad } = creditLayout(page);
     const canvas = makeCanvas(), mask = makeCanvas();
     canvas.width = mask.width = Math.ceil(columns * grid.pitch);
-    canvas.height = mask.height = height * page.rows.length;
+    canvas.height = mask.height = height;
     const glyphs = mask.getContext('2d'), ink = canvas.getContext('2d');
     glyphs.font = `600 ${thick ? 36 : 28}px monospace`; glyphs.textAlign = 'center'; glyphs.textBaseline = 'alphabetic';
     glyphs.fillStyle = '#ffffff';
@@ -69,7 +85,7 @@ export function createSpectrum(makeCanvas, options = {}) {
       const offset = spectrumRowOffset(columns, row.length, page.placement);
       row.forEach((unit, i) => {
         if (/^\s+$/u.test(unit)) return;
-        glyphs.fillText(unit, (offset + i + 0.5) * grid.pitch, r * height + (thick ? 43 : 34), grid.pitch - 4);
+        glyphs.fillText(unit, (offset + i + 0.5) * grid.pitch, r * stride + pad + (thick ? 13 : 10), grid.pitch - 4);
       });
     });
     // Tint alpha, including color-font emoji, to one chosen text color. Bake
@@ -81,8 +97,9 @@ export function createSpectrum(makeCanvas, options = {}) {
     ink.drawImage(mask, 0, 0);
     // Long metadata retains every page without retaining a bitmap for all of it.
     if (labels.size >= 3) labels.delete(labels.keys().next().value);
-    labels.set(pageIndex, canvas);
-    return canvas;
+    const result = { canvas, y };
+    labels.set(pageIndex, result);
+    return result;
   }
   function draw(ctx, bands, dt, age, reduced, guides = false) {
     if (!gridRef) return Infinity;
@@ -131,12 +148,9 @@ export function createSpectrum(makeCanvas, options = {}) {
       }
       ctx.stroke(); ctx.restore();
     }
-    const textInsetY = 8;
-    const textBottom = bottom - textInsetY;
     if (exchange && !reduced) {
       const position = spectrumExchangeFrame(exchange, age);
-      const artist = label('artist'), title = label('title');
-      const y = textBottom - artist.height;
+      const { canvas: artist, y } = label('artist'), { canvas: title } = label('title');
       ctx.save(); ctx.beginPath(); ctx.rect(grid.creditLeft, y, grid.creditColumns * grid.pitch, artist.height); ctx.clip();
       if (position.artist + exchange.artist.length > 0) ctx.drawImage(artist, grid.creditLeft + position.artist * grid.pitch, y);
       if (position.title < grid.creditColumns) ctx.drawImage(title, grid.creditLeft + position.title * grid.pitch, y);
@@ -146,10 +160,7 @@ export function createSpectrum(makeCanvas, options = {}) {
     const cycle = Math.floor(Math.max(0, age) / readingSeconds), phase = Math.max(0, age) % readingSeconds;
     let index = 0, end = pages[0].seconds;
     while (index < pages.length - 1 && phase >= end) end += pages[++index].seconds;
-    const canvas = label(index);
-    const placement = pages[index].placement;
-    const y = placement === 'center' ? Math.round(view.y + (view.height - canvas.height) / 2)
-      : placement.startsWith('top-') ? view.y + textInsetY : textBottom - canvas.height;
+    const { canvas, y } = label(index);
     ctx.drawImage(canvas, grid.creditLeft, y);
     // Page changes are instant content updates, including under reduced motion.
     return pages.length > 1 ? cycle * readingSeconds + end : Infinity;

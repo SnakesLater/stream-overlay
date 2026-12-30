@@ -1,3 +1,4 @@
+import { sceneForVisit } from './artwork/scene-ink.js';
 import { scenes } from './art-scenes.js';
 import { createScenicRenderer } from './scenic-renderer.js';
 
@@ -11,7 +12,7 @@ let fps=12;
 self.onmessage = ({ data }) => {
   if (data.surface) {
     fps=data.fps===30?30:12;
-    const scene = scenes[data.index];
+    const scene = sceneForVisit(scenes[data.index], data.options);
     if (scene.meta.halftone) {
       const painter = createScenicRenderer(data.surface, scene, data);
       let time = 0;
@@ -61,8 +62,10 @@ self.onmessage = ({ data }) => {
       ink.beginPath();
       ink.rect(x, y, width, height);
       ink.clip();
-      ink.fillStyle = ground;
-      ink.fillRect(x, y, width, height);
+      if (ground) {
+        ink.fillStyle = ground;
+        ink.fillRect(x, y, width, height);
+      }
       ink.fillStyle = palette[colorIndex] || palette[0];
       if (scene.meta.fitText && /[a-z0-9]/i.test(character)) {
         // Short panoramic cells otherwise crop the tops and bottoms off the
@@ -87,10 +90,11 @@ self.onmessage = ({ data }) => {
         const col = i % cols, row = Math.floor(i / cols);
         const x = Math.round(col * w), y = Math.round(row * h);
         const width = Math.round((col + 1) * w) - x, height = Math.round((row + 1) * h) - y;
+        if (!ground) ctx.clearRect(x, y, width, height);
         if (glyphs[i] && glyphs[i] !== ' ') {
           const [sx, sy] = glyph(glyphs[i], color[i], width, height);
           ctx.drawImage(atlas, sx, sy, width, height, x, y, width, height);
-        } else {
+        } else if (ground) {
           ctx.fillStyle = ground;
           ctx.fillRect(x, y, width, height);
         }

@@ -22,6 +22,7 @@ mod goals;
 mod activity;
 mod radar_stats;
 mod chat;
+mod faceoff;
 mod emotes;
 mod now_playing;
 mod delivery;
@@ -217,7 +218,7 @@ async fn main() {
     let state = Arc::new(AppState {
         control_token,
         effect_slots: std::array::from_fn(|_| Arc::new(tokio::sync::Semaphore::new(1))),
-        goals: Default::default(),
+        goals: Mutex::new(goals::SessionGoals::load(std::path::Path::new(goals::FILE)).expect("Cannot load private stream goals")),
         activity: Default::default(),
         radar_stats,
         oauth: Default::default(),
@@ -422,15 +423,10 @@ async fn main() {
         if ambient_enabled {
             let tx_ambient = tx.clone();
             let lock_ambient = ttfx_locks.bg.clone();
-            // effect list: TTFX_EFFECTS (comma) takes precedence, else TTFX_EFFECT single, else default rotation
-            let effects: Vec<String> = if let Ok(list) = std::env::var("TTFX_EFFECTS") {
-                list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
-            } else if let Ok(e) = std::env::var("TTFX_EFFECT") {
-                vec![e]
-            } else {
-                "matrix,rain,thunderstorm,waves,smoke,colorshift,bubbles,synthgrid,beams,vhstape,binarypath,blackhole,bouncyballs,burn,crumble,decrypt,errorcorrect,expand,fireworks,highlight,laseretch,middleout,orbittingvolley,overflow,pour,print,randomsequence,rings,scattered,slice,slide,spotlights,spray,swarm,sweep,unstable,wipe"
-                    .split(',').map(|s| s.to_string()).collect()
-            };
+            let effects = ambient_effects(
+                std::env::var("TTFX_EFFECTS").ok().as_deref(),
+                std::env::var("TTFX_EFFECT").ok().as_deref(),
+            );
             let (cols, rows, fps) = default_grid("bg");
             let text = std::env::var("TTFX_TEXT").unwrap_or_else(|_| {
                 // A sparse glyph pattern for the ambient terminal.
@@ -468,6 +464,7 @@ async fn main() {
     tokio::spawn(twitch_alerts::listen(state.clone()));
     let mutations = Router::new()
         .route("/api/alert", axum::routing::post(post_alert))
+        .route("/api/goals", axum::routing::post(goals::configure))
         .route("/api/ttfx", axum::routing::post(post_ttfx))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), control::authorize));
@@ -586,6 +583,31 @@ fn default_grid(target: &str) -> (u32, u32, u32) {
             std::env::var("TTFX_FPS").ok().and_then(|s| s.parse().ok()).unwrap_or(30),
         ),
     }
+}
+
+fn ambient_effects(list: Option<&str>, single: Option<&str>) -> Vec<String> {
+    const DEFAULTS: &str = "matrix,rain,thunderstorm,smoke,colorshift,bubbles,synthgrid,beams,vhstape,binarypath,blackhole,bouncyballs,burn,crumble,decrypt,errorcorrect,expand,fireworks,highlight,laseretch,middleout,orbittingvolley,overflow,pour,print,randomsequence,rings,scattered,slice,slide,spotlights,spray,swarm,sweep,unstable,wipe";
+    let split = |input: &str| {
+        input.split(',').map(str::trim).filter(|s| !s.is_empty())
+            .map(str::to_owned).collect::<Vec<_>>()
+    };
+    let effects = split(list.unwrap_or_default());
+    if !effects.is_empty() {
+        effects
+    } else if let Some(effect) = single.map(str::trim).filter(|s| !s.is_empty()) {
+        vec![effect.to_owned()]
+    } else {
+        split(DEFAULTS)
+    }
+}
+
+#[test]
+fn ambient_effects_ignore_empty_overrides_in_precedence_order() {
+    let defaults = ambient_effects(None, None);
+    assert_eq!(defaults.len(), 36);
+    assert_eq!(ambient_effects(Some(" , , "), Some(" ")), defaults);
+    assert_eq!(ambient_effects(Some(""), Some(" wipe ")), ["wipe"]);
+    assert_eq!(ambient_effects(Some(" rain, , wipe, "), Some("print")), ["rain", "wipe"]);
 }
 
 fn default_effect(target: &str) -> String {
@@ -709,11 +731,11 @@ fn twitch_chat_preserves_message_boundaries() {
     assert_eq!((ping.command, ping.params), ("PING", ":server"));
 }
 
-fn twitch_irc_loop(tx: EventHub, chat: Arc<chat::Chat>, channel: String) {
+fn twitch_irc_loop(tx: EventHub, chat: Arc<chat::Chat>) {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
-    while chat.irc_enabled() {
-        // connect
+    loop {
+        let channel = chat.wait_for_irc();
         let stream = match TcpStream::connect("irc.chat.twitch.tv:6667") {
             Ok(s) => s,
             Err(e) => { eprintln!("irc connect error: {}", e); std::thread::sleep(Duration::from_secs(5)); continue; }
@@ -724,8 +746,7 @@ fn twitch_irc_loop(tx: EventHub, chat: Arc<chat::Chat>, channel: String) {
             std::thread::sleep(Duration::from_secs(5));
             continue;
         }
-        if !chat.register_irc(&stream) {
-            if !chat.irc_enabled() { return; }
+        if !chat.register_irc(&channel, &stream) {
             std::thread::sleep(Duration::from_secs(5)); continue;
         }
         let Ok(copy) = stream.try_clone() else { chat.forget_irc(); continue; };
@@ -736,6 +757,7 @@ fn twitch_irc_loop(tx: EventHub, chat: Arc<chat::Chat>, channel: String) {
             .and_then(|_| writer.flush())
             .is_err()
         {
+            chat.forget_irc();
             eprintln!("irc: failed to send login commands");
             std::thread::sleep(Duration::from_secs(5));
             continue;
@@ -750,7 +772,7 @@ fn twitch_irc_loop(tx: EventHub, chat: Arc<chat::Chat>, channel: String) {
                 Ok(_) => {}
                 Err(_) => break,
             }
-            if !chat.irc_enabled() { return; }
+            if !chat.irc_connected() { break; }
             let Some(parsed) = parse_irc(&line) else { continue; };
             if parsed.command == "PING" {
                 if write!(writer, "PONG {}\r\n", parsed.params).and_then(|_| writer.flush()).is_err() { break; }
@@ -798,12 +820,12 @@ fn twitch_irc_loop(tx: EventHub, chat: Arc<chat::Chat>, channel: String) {
             }
             let user = parsed.prefix.split('!').next().unwrap_or("");
             let segments = chat.irc_segments(msg, &emote_tag);
-            if chat.irc_enabled() {
+            if chat.irc_connected() {
                 chat.publish(&tx, json!({"type":"chat","id":message_id,"user_id":user_id,"user":user,"color":color,"badges":badges,"segments":segments}));
             }
         }
+        if !chat.irc_connected() { continue; }
         chat.forget_irc();
-        if !chat.irc_enabled() { return; }
         eprintln!("irc: disconnected, retrying in 5s");
         std::thread::sleep(Duration::from_secs(5));
     }
@@ -848,7 +870,9 @@ fn run_ttfx_once(tx: &EventHub, target: &str, effect: &str, text: &str, grid: (u
         "--frame-rate".to_string(), fps.to_string(),
         "--ignore-terminal-dimensions".to_string(),
     ];
-    if no_eol {
+    // The background fills the terminal. A trailing newline scrolls away
+    // row one and replaces every settled 3 with a dot from the next row.
+    if no_eol || target == "bg" {
         args.push("--no-eol".to_string());
     }
     args.push(effect.to_string());
