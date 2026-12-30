@@ -5,3 +5,5 @@
 /.twitch-grant.local.json
 /.overlay-control-token.local
 /.radar-stats.local.json
+/.faceoff-records.local.json
+/.stream-goals.local.json

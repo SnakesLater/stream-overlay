@@ -125,9 +125,11 @@ test('both row counts inherit the anchor, clear the edges and stay snapped to wh
       const [canvas, x, y] = h.images[0];
       assert.equal(x, grid.left + pitch);
       assert.equal(canvas.width, columns * pitch);
-      if (anchor.startsWith('top-')) assert.equal(y, SPECTRUM_VIEW.y + 8);
-      else if (anchor === 'center') assert.equal(y + canvas.height / 2, 107);
-      else assert.equal(y + canvas.height, SPECTRUM_VIEW.y + SPECTRUM_VIEW.height - 8);
+      const centers = [...lines.keys()].map(baseline => y + baseline - (bars === 'thick' ? 13 : 10));
+      const top = anchor.startsWith('top-'), center = anchor === 'center';
+      assert.deepEqual(centers, format === 'double'
+        ? (top ? [61, 108] : center ? [61, 155] : [108, 155])
+        : [top ? 61 : center ? 108 : 155]);
     }
   }
 });

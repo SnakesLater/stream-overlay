@@ -84,8 +84,55 @@ export default function train() {
         const h = hash(c, 5);
         track.push([RAIL + 2, c, h < 0.16 ? ":" : h < 0.34 ? "," : h < 0.44 ? "'" : h < 0.7 ? "." : " "]);
     }
+    // Depth layers share one continuous skyline. Keep the track and engine
+    // in the foreground, with the open valley behind the drifting smoke.
+    const valley = new Array(cols * rows).fill(" ");
+    const ink = new Uint8Array(cols * rows).fill(2);
+    const mark = (x, y, text, tint = 2) => {
+        for (const ch of text) {
+            if (x >= 0 && x < cols && y >= 0 && y < RAIL) {
+                valley[y*cols+x] = ch;
+                ink[y*cols+x] = tint;
+            }
+            x++;
+        }
+    };
+    for (let x=0; x<cols; x++) {
+        const y = Math.round(10 + 2.5*Math.sin(x*.06) + 2*Math.sin(x*.14) + Math.sin(x*.35));
+        mark(x, y, "_.-_"[x%4]);
+        if (hash(x,11)>.65) mark(x, Math.floor(hash(x,10)*7), hash(x,5)>.95 ? "+" : "·", 0);
+        for (let r=y+1; r<RAIL; r++)
+            if (hash(x,r)>.86) mark(x,r,r>16 ? ":" : "·");
+    }
+    for (let x=2; x<cols; x+=5+Math.floor(hash(x,12)*5)) {
+        const h=2+Math.floor(hash(x,8)*4);
+        for (let r=0;r<h;r++) {
+            const w=Math.floor(r*.74);
+            mark(x-w-1,RAIL-h+r-2,"/"+":".repeat(2*w+1)+"\\");
+        }
+        mark(x,RAIL-2,"|"); mark(x,RAIL-1,"|");
+    }
+    for (const x of [80,192,323,391]) {
+        for(let y=14;y<RAIL;y++) mark(x,y,"|");
+        mark(x-2,14,"--+--"); mark(x-1,15,"[o]",1);
+    }
+    // A passing station, with a ticket office, an overhanging platform
+    // roof and lit fanlights. Reappears exactly when the train clears it.
+    const station = [
+        "          __/\\__          ____      ",
+        "         /  /\\  \\________|__|___    ",
+        "  ______/__/  \\__\\______________\\_  ",
+        " /__________()___________________\\ ",
+        "   |   ||           ||    ||   |   ",
+        "   |   || [] []  _  || [] ||   |   ",
+        "   |   || [] [] | | || [] ||   |   ",
+        "   |___||_______|_|_||____||___|   ",
+        "==================================",
+    ];
+    station.forEach((line,i)=>mark(247,RAIL-station.length+i,line,0));
+    for(const x of [257,260,270]) mark(x,RAIL-4,"▀▀",1);
     const dens = new Float32Array(cols * rows);
-    return (t) => {
+    return (t, {color}={}) => {
         out.fill(" ");
         const ox = left(t);
         // Smoke: let go from the stack, left where it was let go, rising, swelling
@@ -148,6 +195,17 @@ export default function train() {
         put(hub, ox + xh, "#");
         for (let c = xh + 1; c < CYL; c++)
             put(hub, ox + c, "=");
+        // Mask the distant linework behind the carriage windows and the
+        // boiler. The surrounding sky and gaps behind the smoke stay open.
+        for (let k=0; k<out.length; k++) {
+            const dx=k%cols-ox, y=Math.floor(k/cols);
+            const covered=dx>=0 && dx<LEN && y<RAIL && y>=(dx<33?14:12);
+            if (out[k]===" " && !covered) {
+                out[k]=valley[k];
+                if (color) color[k]=ink[k];
+            } else if (color) color[k]=y>RAIL ? 2 : y===RAIL || y<11 ? 0 : 1;
+        }
+        for (const x of [2,6,10,14,37,38,39]) put(x<20 ? 17 : 14,ox+x,"▀");
         const lines = [];
         for (let r = 0; r < rows; r++)
             lines.push(out.slice(r * cols, (r + 1) * cols).join(""));

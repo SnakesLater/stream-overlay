@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSystemMonitor } from '../web/system-monitor.js';
-import gauge from '../web/artwork/system-monitor.js';
+import gauge from '../web/artwork/mecha-dashboard.js';
 
 test('system readings are demand-driven, pause immediately and discard late responses', async () => {
   const samples = [], jobs = new Map(); let sequence = 0, requests = 0, resolve;

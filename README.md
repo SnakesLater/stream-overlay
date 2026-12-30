@@ -9,6 +9,8 @@ cockpit combines a chat radar, event log and optional system telemetry.
 
 *MAGI Theme Deck with simulated hardware, track metadata, and Twitch activity.*
 
+Edit or replace the entire [philosophy catalog](web/quote-catalog.js) (the exported `QUOTES` array) to customize the rotation. Entries can have `text`, `author`, and `source`, or timed/pages fields. The default entries link to historical source texts. The separate fictional timed preview (`?panel=quote&song=Demo`) is not part of the rotation. Run `npm run build:panel` and rebuild the release server after edits.
+
 ## Quick start on Linux
 
 Install a current stable Rust toolchain, a C toolchain, pkg-config and OpenSSL
@@ -80,9 +82,11 @@ for authenticated preview requests.
 - [Local control API](docs/local-control.md)
 - [Changelog](CHANGELOG.md) and [development notes](docs/README.md)
 
-Goal totals and leaders last for the server session. Refreshing the overlay
-preserves them. Restarting the server resets them. The radar has a separate
-local ledger for observed supporter and viewer statistics.
+[MAGI stream goals](docs/usage.md#magi-stream-goals) turn subs into a fleet
+and Bits into a brick wall. [Preview both boards](http://127.0.0.1:8787/?panel=goal&preview=goals&sound=off)
+with fictional arrivals. Progress and leaders persist across restarts.
+Use the [goal controls](docs/local-control.md#stream-goals) to change targets
+or reset between streams. Keep the local goal file private.
 
 ## Develop
 

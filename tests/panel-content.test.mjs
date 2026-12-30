@@ -13,19 +13,12 @@ test('automatic marquees contain only CTAs and advance fairly once per visit', (
   assert.equal(marqueeForVisit(0,{},{},'listening').text,CTAS[0]);
 });
 
-test('dashboard visits select one of the two useful layouts or the two NOW SHOWING signs', () => {
-  const visits = Array.from({length:4},(_,i)=>dashboardForVisit(i,info));
-  assert.deepEqual(visits.map(v=>v.kind),['summary','category','wide','title']);
-  assert.equal(visits[1].text,'NOW SHOWING · The Game · FEATURING EXAMPLE CHANNEL');
-  assert.equal(visits[3].text,'NOW SHOWING · A stream title · STARRING EXAMPLE CHANNEL');
-  assert.equal(dashboardForVisit(4,info).kind,'summary');
-  assert.equal(dashboardForVisit(0,info,'title').text,visits[3].text);
-});
-
-test('dashboard signs distinguish unavailable category and title metadata', () => {
-  assert.equal(dashboardForVisit(1,{status:'ok',category:'The Game'}).text,'NOW SHOWING · The Game');
-  assert.equal(dashboardForVisit(1,{}).text,'NOW SHOWING · Category unavailable');
-  assert.equal(dashboardForVisit(3,{...info,status:'unavailable'}).text,'NOW SHOWING · Stream title unavailable');
+test('old dashboard pins open MAGI and explicit signs remain available', () => {
+  for (const pin of [undefined,'summary','wide','hardware','cyberdeck','cockpit-classic','cockpit-cassette']) {
+    assert.equal(dashboardForVisit(1,info,pin).kind, 'cockpit');
+  }
+  assert.match(dashboardForVisit(0,info,'category').text,/The Game/);
+  assert.equal(dashboardForVisit(0,{},'title').text,'NOW SHOWING · Stream title unavailable');
 });
 
 test('long and accented marquee messages retain valid frames and a full-pass duration', () => {

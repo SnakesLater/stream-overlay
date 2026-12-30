@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Show two-part promos during emote faceoffs. Resume covered panels and
+  queued goal animations after the duel.
+- Add persistent MAGI fleet and brick goals with adjustable targets,
+  manual reset and fictional previews.
+- Align chat and its header between terminal rows. Redraw the wide scenes,
+  simplify Morse and expand the maze to 63×7.
+- Restore the IRC fallback when EventSub chat drops. Handle empty TTFX
+  effect lists and keep the timed quote demo out of normal rotation.
+
 ## 2026-12-03 — Public snapshot refresh
 
 - Add README previews and expand upstream artwork, terminal and tool credits.

@@ -109,11 +109,33 @@ export default function lighthouse() {
             return 0;
         const across = Math.abs(dx * ay - dy * ax) / m;
         const half = 0.5 + a * (0.11 / fore);
-        return Math.exp(-((across / half) ** 4)) * Math.exp(-a / (22 * fore)) * Math.min(1.6, 1 / fore ** 0.3) * (s < 0 ? 0.75 : 1);
+        return Math.exp(-((across / half) ** 4)) * Math.exp(-a / (45 * fore)) * Math.min(1.6, 1 / fore ** 0.3) * (s < 0 ? 0.75 : 1);
     };
     // On paper the beam stays ink, drawn only in the light end of the ramp, a pale shaft.
     const BEAM = [" .:-=+*#", " ..::--="];
-    return (t, { paper = false } = {}) => {
+    // A rocky headland and fishing village on opposite sides of open sea.
+    // Project each window into the same wave field as the beacon.
+    const coast = new Array(N).fill(" ");
+    const shoreLights = new Uint8Array(cols);
+    for(let x=0;x<cols;x++) {
+        const edge=Math.min(x,cols-1-x);
+        const height=Math.round(Math.max(0,1-edge/138)*(8+2*Math.sin(x*.17)+1.7*Math.cos(x*.43)));
+        for(let y=0; y<height; y++) {
+            const k=(HORIZON-1-y)*cols+x;
+            coast[k]=y===height-1 ? "_-/\\"[x%4] : hash(x,y)>.65 ? "." : " ";
+        }
+    }
+    for (const x of [16,34,48,65,81,107,323,334,360,381,402]) {
+        const roof=HORIZON-3-Math.floor(hash(x,54)*3);
+        for (let y=roof; y<HORIZON; y++)
+            for(let i=0;i<8;i++) coast[y*cols+x+i]=y===roof ? "/______\\"[i] : i%7===0 ? "|" : " ";
+        for (const i of [2,5]) {
+            shoreLights[x+i]=1;
+            coast[(HORIZON-2)*cols+x+i]="▪";
+        }
+    }
+    return (t, { paper = false, color } = {}) => {
+        color?.fill(0);
         const th = -0.35 + (2 * Math.PI * t) / PERIOD;
         const c = Math.cos(th), s = Math.sin(th);
         const face = Math.max(0, s) ** 10; // the lens turned square to us
@@ -131,15 +153,24 @@ export default function lighthouse() {
                     if (still[k] >= 0)
                         continue;
                     const i = Math.min(7, Math.floor(b * 6 + 0.35 * hash(cc, r)));
-                    if (i > 0)
+                    if (i > 0) {
                         out[k] = ramp[i];
+                        if(color) color[k]=1;
+                    } else {
+                        out[k]=coast[k];
+                        if(color) color[k]=coast[k]==="▪" ? 1 : 2;
+                    }
                     continue;
                 }
                 // The sea: crests rolling in, finer toward the horizon, lit under the beam.
                 const d = r - HORIZON + 1, x = cc / (3.2 / d + 0.6);
                 const wave = Math.sin(x * 0.9 + d * 1.7 - t * 2.2 + Math.sin(x * 0.31 + d) * 1.5) + 0.6 * Math.sin(x * 0.43 - d * 0.9 + t * 1.3);
                 const lit = Math.min(1, (light[cc] || 0) * 0.9 + glare * 0.5) * Math.exp(-(d - 1) / 6);
-                if (wave > 0.9 - 0.5 * lit)
+                if (color) color[k]=lit>.18 ? 1 : 0;
+                if (shoreLights[cc] && wave>.04+d*.085) {
+                    if(color) color[k]=1;
+                    out[k]=d<5 ? "═" : "·";
+                } else if (wave > 0.9 - 0.5 * lit)
                     out[k] = lit > 0.5 ? "=" : lit > 0.2 ? "~" : d < 3 ? "-" : "~";
                 else if (wave > 0.4 - 0.4 * lit && (d < 3 || lit > 0.15))
                     out[k] = d < 3 ? "." : "-";
@@ -158,6 +189,7 @@ export default function lighthouse() {
                 continue;
             if (rockAt[k] >= 0 && Math.floor(k / cols) + 0.5 > swell[rockAt[k]])
                 continue;
+            if(color) color[k]=v>.64 ? 1 : 0;
             const i = Math.max(1, Math.min(9, Math.round(v * 9)));
             out[k] = RAMP[paper ? 10 - i : i];
         }
@@ -172,6 +204,7 @@ export default function lighthouse() {
             }
         // The lamp, and the rays when it faces us.
         const L = LAMP * cols + TC;
+        if(color) color[L]=1;
         out[L] = face > 0.3 ? "@" : s > -0.2 ? "*" : "o";
         if (face > 0.5) {
             out[L - cols] = out[L + cols] = "|";

@@ -18,7 +18,9 @@ test('the caldera card retains the complete prism and mirrored volcano frames', 
     for (let y = 0; y < 100; y++) {
       assert.equal(lines[y].length, 440);
       assert.equal(lines[y].slice(0, 120), [...lines[y].slice(320)].reverse().join(''));
-      for (let x = 0; x < 200; x++) {
+      // Both seams begin in the volcano palette and reach the untouched prism.
+      for (const x of [120, 319]) assert.ok(color[y * 440 + x] >= salt.meta.palette.length);
+      for (let x = 40; x < 160; x++) {
         assert.equal(lines[y][120 + x], native[y][x]);
         assert.equal(color[y * 440 + 120 + x], saltColor[y * 200 + x]);
       }
@@ -105,4 +107,121 @@ test('sign and title textures are reused across frames and rebuilt only for a ne
     if (original === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = original;
   }
+});
+
+test('wide landscapes keep complete native rows across the former joins', () => {
+  for (const [i,cols,rows] of [[0,360,48],[1,360,54],[2,360,58],[3,386,71],[4,360,62],
+    [5,360,72],[7,360,59],[10,398,60],[11,522,62]]) {
+    const scene=scenes[i], frame=scene.default({seed:0}), color=new Uint8Array(cols*rows);
+    assert.equal(scene.meta.cols,cols);
+    assert.equal(scene.meta.rows,rows);
+    for (const t of [0, 4.1]) {
+      color.fill(255);
+      const lines=frame(t,{color}).split('\n');
+      assert.equal(lines.length,rows,scene.meta.name);
+      assert.ok(lines.every(row=>row.length===cols),scene.meta.name);
+      assert.ok(color.every(index=>index<scene.meta.palette.length),scene.meta.name);
+    }
+  }
+});
+
+test('snow train crosses the old left boundary on one clock and clears the viaduct',()=>{
+  const frame=snow.default({seed:0}), {cols,rows,camera}=snow.meta;
+  const color=new Uint8Array(cols*rows);
+  function coaches(t,x0,x1){
+    const lines=frame(t,{color}).split('\n');
+    let count=0;
+    for(let y=42-camera.top;y<=48-camera.top;y++)for(let x=x0;x<x1;x++){
+      const ink=color[y*cols+x];
+      if (lines[y][x]!==' ' && ink>=18 && ink<=21) count++;
+    }
+    return count;
+  }
+  assert.ok(coaches(0,130,244)>25);
+  assert.ok(coaches(14,40,80)>12);
+  assert.ok(coaches(31,0,65)>12);
+  assert.equal(coaches(42,0,250),0);
+  assert.ok(coaches(53,210,250)>8);
+});
+
+test('Tokyo keeps the entire native alley between independent street facades', async () => {
+  const alley = await import('ascii.rest/pieces/tokyo-rain');
+  const scene = scenes.find(s => s.meta.name === 'tokyo rain');
+  const native = alley.default(), frame = scene.default({seed: 4});
+  const {cols, rows, sourceColumns: {left, width}} = scene.meta;
+  const narrow = new Uint8Array(width*rows), full = new Uint8Array(cols*rows);
+  for (const time of [0, 5]) {
+    const original = native(time,{color:narrow}).split('\n');
+    const lines = frame(time,{color:full}).split('\n');
+    for (let y=0; y<rows; y++) {
+      assert.equal(lines[y].length,cols);
+      assert.equal(lines[y].slice(left,left+width), original[y]);
+      assert.deepEqual(full.subarray(y*cols+left,y*cols+left+width), narrow.subarray(y*width,(y+1)*width));
+    }
+  }
+  assert.equal(typeof frame.paint, 'function');
+});
+
+test('the passing engine occludes the station then restores the platform', () => {
+  const frame = scenes.find(s => s.meta.name === 'train').default();
+  const platform = t => frame(t).split('\n').slice(14,23).map(line=>line.slice(247,281)).join('\n');
+  const empty = platform(0);
+  assert.match(empty,/▀▀ ▀▀/);
+  assert.notEqual(platform(9),empty);
+  assert.equal(platform(13),empty);
+});
+
+test('the synthwave floor reaches both edges and diffusion grows independently across the strip', () => {
+  const grid = scenes.find(s => s.meta.name === 'synthwave').default()(0).split('\n').slice(-7);
+  for (const line of grid) {
+    assert.match(line.slice(0,32),/\S/);
+    assert.match(line.slice(-32),/\S/);
+  }
+  const field = scenes.find(s => s.meta.name === 'reaction diffusion');
+  const frame = field.default({seed:4});
+  const first = frame(0);
+  assert.notEqual(frame(.2),first);
+  const lines=first.split('\n');
+  assert.equal(lines.length,field.meta.rows);
+  assert.ok(lines.every(row => row.length===field.meta.cols));
+  const regions=Array.from({length:6},(_,i)=>lines.map(row=>row.slice(i*45,i*45+45)).join(''));
+  assert.equal(new Set(regions).size,6);
+  assert.ok(regions.every(region=>region.trim().length>0));
+});
+
+test('Night Highway alternates the motel and fuel stop at equal intervals', () => {
+  const scene = scenes.find(s => s.meta.name === 'night highway');
+  const { cols, rows, loop } = scene.meta;
+  const frame = scene.default({seed:0});
+  function landmarks(time) {
+    const color = new Uint8Array(cols * rows);
+    const lines = frame(time, {color}).split('\n');
+    const fuel = [], motel = [], pumps = [];
+    for (let y=0; y<rows; y++) for (let x=0; x<cols; x++) {
+      if (lines[y][x] !== '●') continue;
+      const ink = color[y*cols+x];
+      // Teal lettering and coral lettering above the horizon, warm lamps below.
+      if (y<42 && x<cols/2 && ink===27) fuel.push(x);
+      if (y<42 && x>cols/2 && ink===25) motel.push(x);
+      if (y>=42 && x<210 && ink>=16 && ink<=18) pumps.push(x);
+    }
+    return {fuel, motel, pumps};
+  }
+  const motel = landmarks(0), fuel = landmarks(loop/2);
+  const passingMotel = landmarks(5/12), passingFuel = landmarks(loop/2+5/12);
+  assert.ok(motel.motel.length>0 && fuel.fuel.length>0 && fuel.pumps.length>0);
+  assert.ok(passingMotel.motel.length>motel.motel.length);
+  assert.ok(Math.min(...passingMotel.motel)>Math.min(...motel.motel));
+  for (const key of ['fuel','pumps']) {
+    assert.ok(passingFuel[key].length>fuel[key].length, key+' grows on approach');
+    assert.ok(Math.max(...passingFuel[key])<Math.max(...fuel[key]));
+  }
+  assert.equal(motel.fuel.length + motel.pumps.length,0);
+  assert.equal(fuel.motel.length,0);
+  assert.ok(landmarks(loop/2+0.75).pumps.length>0, 'pumps pass just behind the sign');
+  for(const t of [1.25,loop/2+1.25]) {
+    assert.deepEqual(landmarks(t),{fuel:[],motel:[],pumps:[]});
+  }
+  assert.deepEqual(landmarks(loop),motel);
+  assert.deepEqual(landmarks(loop*1.5),fuel);
 });

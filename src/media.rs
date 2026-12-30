@@ -23,6 +23,7 @@ use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 #[derive(Deserialize)]
 pub(super) struct Options {
     transport: Option<String>,
+    duel: Option<f64>,
 }
 
 pub(super) async fn events(
@@ -30,6 +31,9 @@ pub(super) async fn events(
     headers: HeaderMap,
     Query(options): Query<Options>,
 ) -> Sse<impl futures::Stream<Item = Result<Event, axum::Error>>> {
+    let duel = options.duel
+        .filter(|n| n.is_finite() && local_origin(&headers))
+        .map(|n| state.chat.faceoff.watch(n));
     let after = headers
         .get("last-event-id")
         .and_then(|h| h.to_str().ok())
@@ -104,6 +108,7 @@ pub(super) async fn events(
     );
     let live = stream::select_all(streams).map(move |event| {
         let _keep_viewer = &viewer;
+        let _keep_duel = &duel;
         event
     });
     Sse::new(stream::iter(init).chain(live)).keep_alive(KeepAlive::default())

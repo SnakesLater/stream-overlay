@@ -10,10 +10,10 @@ export const meta = {
 const HZ = 12; // the horizon: the first row of floor, where the rails meet
 const SUN_R = 13; // the sun's radius, in half rows (one cell wide, half tall)
 const SUN_Y = 2 * HZ - 6; // the sun's centre, in half rows from the top
-const K = 24; // cross line n sits K / n rows below the horizon
+const K = 48; // cross line n sits K / n rows below the horizon
 const FAR = 5; // rows down to where the lines are close enough to blur
-const S = 0.7; // rail k crosses k * S columns a row
-const RAILS = 6; // rails each side of the middle one
+const S = 1.5; // rail k crosses k * S columns a row
+const RAILS = Math.ceil(meta.cols / (2*S*10)); // rails each side of the middle one
 const SPEED = 0.9; // cross lines passed a second
 const LEVEL = ["▔", "─", "▁"]; // a line at the top, middle or bottom of a cell
 const mulberry32 = (a) => () => {
@@ -65,7 +65,8 @@ export default function synthwave() {
         if (2 * MID - c >= 0 && 2 * MID - c < cols)
             row[2 * MID - c] = r;
     };
-    return (t) => {
+    return (t,{color}={}) => {
+        color?.fill(0);
         for (let r = 0; r < rows; r++)
             g[r].fill(" ");
         for (const [c, r, p] of stars) {
@@ -77,6 +78,7 @@ export default function synthwave() {
         for (let r = 0; r < HZ; r++)
             for (let c = 0; c < cols; c++) {
                 const top = sun(c, 2 * r, s), bot = sun(c, 2 * r + 1, s);
+                if (color && (top || bot)) color[r*cols+c]=1;
                 if (top || bot)
                     g[r][c] = " ▀▄█"[top + 2 * bot];
             }
@@ -87,8 +89,10 @@ export default function synthwave() {
                 continue;
             const top = HZ - 1 - Math.min(a, b);
             g[top][c] = b > a ? "/" : b < a ? "\\" : "_";
-            for (let r = top + 1; r < HZ; r++)
-                g[r][c] = " ";
+            for (let r = top + 1; r < HZ; r++) {
+                g[r][c] = (c+r*2)%9===0 ? "/" : (c+5*r)%13===0 ? "·" : " ";
+                if(color) color[r*cols+c]=2;
+            }
         }
         // Cross lines, K / n rows down, come on toward the viewer. Count them a
         // row: one is drawn at its height in the cell, two as a double line, and
@@ -116,19 +120,15 @@ export default function synthwave() {
         for (let y = 0; y < FR; y++) {
             const row = g[HZ + y], k = kind[y];
             row.fill(k);
+            if(color && y<2) color.fill(1,(HZ+y)*cols,(HZ+y+1)*cols);
             if (y === 0)
                 continue;
             row[MID] = k === "─" ? "┼" : k === "═" ? "╪" : "│";
-            const every = S * (y + 0.5) >= 2.4 ? 1 : 2 * S * (y + 0.5) >= 2.4 ? 2 : 4;
+            const every = y < 3 ? 4 : y < 6 ? 2 : 1;
             for (let m = every; m <= RAILS; m += every) {
                 const sl = m * S, xt = VX - sl * y, xb = VX - sl * (y + 1);
                 if (xt < 0)
                     break;
-                if (sl < 1.3) {
-                    const c = Math.floor(VX - sl * (y + 0.5));
-                    both(row, c, "/", "\\");
-                    continue;
-                }
                 const hi = Math.floor(xt - 1e-6), lo = Math.floor(xb);
                 if (k === " " && y >= m)
                     for (let c = Math.max(0, lo + 1); c < hi; c++)

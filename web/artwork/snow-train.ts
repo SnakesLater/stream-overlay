@@ -16,7 +16,7 @@ export const meta = {
   name: "snow train",
   category: "scenes",
   note: "a lit train crossing a snowy stone viaduct at night as snow falls",
-  cols: 200,
+  cols: 360,
   rows: 100,
   cell: 1,
   fps: 15,
@@ -31,14 +31,14 @@ export const meta = {
   ],
 } satisfies Meta;
 
-const W = 200, H = 100;
-const MOON = [152, 15];
+const W = meta.cols, H = meta.rows;
+const MOON = [232, 15];
 const MOON_R = 7;
 const ROOF = 42; // the train's roof row; the parapet hides it below row 48
 const LAMP_Y = 47;
 const SPEED = 7; // cells a second
 const LEN = 156; // engine and five coaches, nose to tail
-const MOUTH = 185; // the train is inside the hill past this column
+const MOUTH = 265; // the train is inside the hill past this column
 const PERIOD = MOUTH + LEN + 40; // one crossing and a pause on the empty bridge
 const DOTS = " ·•●";
 const COVER = [0, 0.3, 0.6, 1]; // how much each dot fills, against the largest
@@ -89,24 +89,21 @@ const hex = (s: string) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16) 
 // The near ground: a bank on the left, the valley floor, and the hillside on
 // the right that rises past the track into the mountain with the tunnel.
 const ground = (x: number) =>
-  Math.min(80 + 8 * smooth(0, 48, x), 88 - 39 * smooth(104, 172, x) - 30 * smooth(170, 200, x)) +
+  Math.min(50 + 30 * smooth(5, 74, x) + 8 * smooth(80, 128, x), 88 - 39 * smooth(184, 252, x) - 30 * smooth(250, 280, x) + 37 * smooth(280, 349, x) - 6 * smooth(349, 375, x)) +
   1.6 * (fbm(x * 0.09, 2.3, 3, 0) - 0.5);
 // The far range, a big peak on the left and a lower one under the moon.
 const ridge = (x: number) =>
-  34 - 18 * Math.exp(-(((x - 52) / 30) ** 2)) - 9 * Math.exp(-(((x - 118) / 16) ** 2)) - 5 * Math.exp(-(((x - 178) / 22) ** 2)) +
+  34 - 17 * Math.exp(-(((x - 32) / 25) ** 2)) - 24 * Math.exp(-(((x - 310) / 25) ** 2)) - 9 * Math.exp(-(((x - 359) / 16) ** 2)) - 18 * Math.exp(-(((x - 132) / 30) ** 2)) - 9 * Math.exp(-(((x - 198) / 16) ** 2)) - 5 * Math.exp(-(((x - 258) / 22) ** 2)) +
   7 * (fbm(x * 0.06, 0.5, 4, 0) - 0.5) + 2.5 * (fbm(x * 0.3, 4.5, 2, 0) - 0.5);
 // The wooded slopes behind the viaduct, seen through its arches.
-const woods = (x: number) => 76 + 6 * (fbm(x * 0.04, 7.1, 3, 0) - 0.5) - 6 * smooth(40, 0, x) - 6 * smooth(110, 160, x);
+const woods = (x: number) => 76 + 6 * (fbm(x * 0.04, 7.1, 3, 0) - 0.5) - 6 * smooth(120, 80, x) - 6 * smooth(190, 240, x);
 const riverY = (x: number) => 93.5 + 1.8 * Math.sin(x * 0.045 + 0.6) + 0.8 * Math.sin(x * 0.13);
 const riverW = (x: number) => 2.4 + 0.8 * Math.sin(x * 0.07 + 2);
 
 // Shared landmarks let the panoramic view follow the houses and terrain.
-export const villageBases = [[115, 10], [128, 9], [141, 10]].map(([x0, width]) =>
+export const villageBases = [[195, 10], [208, 9], [221, 10]].map(([x0, width]) =>
   Math.round(Math.max(...Array.from({ length: width + 1 }, (_, i) => Math.fround(ground(x0 + i + 0.5))))) + 1);
-export const terrainEdges = {
-  left: { ground: ground(0.5), ridge: ridge(0.5) },
-  right: { ground: ground(200.5), ridge: ridge(200.5) },
-};
+
 
 // A pine at (cx, base), h tall, w half-wide at the foot: tiers of boughs with
 // snow along their tops and on the moon side. 0 outside, 1 needles, 2 snow.
@@ -224,7 +221,7 @@ export default function snowTrain(): Frame {
       const k = r * W + x;
       const y = r + 0.5;
       const g = G[x];
-      if (x < 176 && y >= 49 && y < g + 0.5) {
+      if (x < 256 && y >= 49 && y < g + 0.5) {
         const i = Math.round((x + 0.5 - 8) / 20);
         const dx = x + 0.5 - (8 + 20 * i);
         const hw = 7 - Math.max(0, y - 66) * 0.05;
@@ -280,8 +277,8 @@ export default function snowTrain(): Frame {
         }
       }
       // the tunnel portal: a stone face with a round-topped mouth
-      if (x >= 174 && x < 189 && y >= 35 && y < 53) {
-        const dx = x + 0.5 - 181.5;
+      if (x >= 254 && x < 269 && y >= 35 && y < 53) {
+        const dx = x + 0.5 - 261.5;
         const open = (y >= 45 ? Math.abs(dx) < 4.5 : dx * dx + (y - 45) ** 2 < 20.25) && y < 52.5;
         if (open) set(k, MOUTH_K, 0.015, 0.015, 0.03, 0);
         else if (r === 35) set(k, CAP, 0.62, 0.7, 0.86, 0.12);
@@ -298,7 +295,7 @@ export default function snowTrain(): Frame {
   // the village on the hillside: snowed-in houses with lit windows
   const chimneys: [number, number][] = [];
   const panes: [number, number][] = [];
-  for (const [x0, w] of [[115, 10], [128, 9], [141, 10]]) {
+  for (const [x0, w] of [[195, 10], [208, 9], [221, 10]]) {
     let base = 0;
     for (let x = x0; x <= x0 + w; x++) base = Math.max(base, G[x]);
     base = Math.round(base) + 1;
@@ -337,26 +334,27 @@ export default function snowTrain(): Frame {
   const trees: [number, number, number, number][] = [];
   const plant = (from: number, to: number, gap: number, hMin: number, hMax: number, seed: number) => {
     for (let x = from; x < to; x += gap + hash(x * 7 | 0, seed) * gap) {
-      if (x > 114 && x < 156) continue; // the village keeps its clearing
+      if (x > 194 && x < 236) continue; // the village keeps its clearing
       const h = hMin + hash(x * 3 | 0, seed + 1) * (hMax - hMin);
       trees.push([x, G[Math.max(0, Math.min(W, Math.round(x)))] + 1.5, h, h * 0.36]);
     }
   };
-  plant(26, 70, 3.5, 6, 11, 40);
-  plant(102, 174, 3, 6, 12, 50);
-  plant(189, 203, 3, 8, 14, 60);
+  plant(0, 70, 3, 5, 11, 15);
+  plant(106, 150, 3.5, 6, 11, 40);
+  plant(182, 254, 3, 6, 12, 50);
+  plant(269, 363, 3, 8, 14, 60);
   // and scattered down the slopes, the hillside dark with forest
-  for (let i = 0; i < 150; i++) {
-    const x = hash(i, 71) * 206 - 3;
+  for (let i = 0; i < 290; i++) {
+    const x = hash(i, 71) * 366 - 3;
     const g = G[Math.max(0, Math.min(W, Math.round(x)))];
     const base = g + 4 + hash(i, 72) * (93 - g);
-    if (base > 91 || (x > 108 && x < 156 && base < g + 14) || (x < 96 && x > 40) || (x > 170 && x < 192 && base < 56)) continue;
+    if (base > 91 || (x > 188 && x < 236 && base < g + 14) || (x < 176 && x > 120) || (x > 250 && x < 272 && base < 56)) continue;
     const h = 5 + hash(i, 73) * 5;
     trees.push([x, base, h, h * 0.38]);
   }
-  trees.push([112, G[112] + 1.5, 12, 4.2], [158, G[158] + 1.5, 10, 3.6], [161, G[161] + 1.5, 13, 4.5]);
+  trees.push([192, G[192] + 1.5, 12, 4.2], [238, G[238] + 1.5, 10, 3.6], [241, G[241] + 1.5, 13, 4.5]);
   trees.sort((a, b) => a[1] - b[1]);
-  trees.push([8, 104, 40, 11], [25, 103, 28, 8], [-2, 102, 22, 7]);
+  trees.push([7, 83, 38, 11], [22, 85, 31, 9], [348, 89, 41, 12], [358, 79, 32, 9]);
   for (const [cx, base, h, w] of trees) {
     const big = h > 20;
     for (let r = Math.max(0, Math.floor(base - h)); r < Math.min(H, base + 1); r++) {
@@ -377,7 +375,7 @@ export default function snowTrain(): Frame {
 
   // lamplight from the village windows, warm on the snow round them
   for (let r = 0; r < H; r++) {
-    for (let x = 100; x < 160; x++) {
+    for (let x = 180; x < 240; x++) {
       const k = r * W + x;
       if (kind[k] !== FRONT || bb[k] < 0.15) continue; // the snow, not the dark walls
       let a = 0;
@@ -408,7 +406,7 @@ export default function snowTrain(): Frame {
     { n: 60, fall: 9.5, sway: 2.4, big: true, v: 0.95, front: true },
   ].map((L, li) => ({
     ...L,
-    seeds: Array.from({ length: L.n }, (_, i) => [hash(i, li * 31 + 1) * W, hash(i, li * 31 + 2) * (H + 6), hash(i, li * 31 + 3) * 6.28, 0.6 + hash(i, li * 31 + 4) * 0.8]),
+    seeds: Array.from({ length: Math.round(1.8*L.n) }, (_, i) => [hash(i, li * 31 + 1) * W, hash(i, li * 31 + 2) * (H + 6), hash(i, li * 31 + 3) * 6.28, 0.6 + hash(i, li * 31 + 4) * 0.8]),
   }));
   const back = new Float32Array(N);
   const front = new Float32Array(N);
@@ -534,15 +532,15 @@ export default function snowTrain(): Frame {
             } else if (r === 46 || r === 47) (tr = 0.04), (tg = 0.04), (tb = 0.06);
           }
           if (tr >= 0) {
-            const dark = m === MOUTH_K || x > 176 ? 0.35 : 1; // still in the tunnel's shadow
+            const dark = m === MOUTH_K || x > MOUTH - 9 ? 0.35 : 1; // still in the tunnel's shadow
             (cr = tr * dark), (cg = tg * dark), (cbl = tb * dark), (floor = 0.1);
           }
         }
 
         // the headlight: a hot point, a soft glow, and a cone of light ahead
         let beam = 0;
-        if (F < MOUTH + 30 && r > 28 && r < 66 && m !== FRONT && !(m === STONE && x >= 174)) {
-          const lx = Math.min(F, 176);
+        if (F < MOUTH + 30 && r > 28 && r < 66 && m !== FRONT && !(m === STONE && x >= 254)) {
+          const lx = Math.min(F, 256);
           const a = lx - (x + 0.5);
           if (a > 0) {
             const sp = 0.8 + a * 0.2;
@@ -551,7 +549,7 @@ export default function snowTrain(): Frame {
           }
           const dx = x + 0.5 - F, dy = y - LAMP_Y - 0.5;
           const d = Math.sqrt(dx * dx + dy * dy);
-          const glow = F < 177 ? Math.exp(-d / 1.6) * 0.8 + Math.exp(-d / 7) * 0.25 : 0;
+          const glow = F < 257 ? Math.exp(-d / 1.6) * 0.8 + Math.exp(-d / 7) * 0.25 : 0;
           const on = beam * (m === CAP ? 1.2 : 0.6) + glow;
           cr += on, cg += on * 0.92, cbl += on * 0.74;
         }
@@ -567,7 +565,7 @@ export default function snowTrain(): Frame {
         }
 
         // chimney smoke, leaning left on the wind and thinning as it climbs
-        if (x > 70 && x < 152 && r > 24 && r < 80) {
+        if (x > 150 && x < 232 && r > 24 && r < 80) {
           let s = 0;
           for (const [sx, sy] of chimneys) {
             const up = sy - y;

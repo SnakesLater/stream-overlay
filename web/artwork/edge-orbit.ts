@@ -19,7 +19,7 @@ export const meta = {
   name: "edge orbit",
   category: "scenes",
   note: "the night earth from orbit, cloudflare requests arcing city to city",
-  cols: 200,
+  cols: 360,
   rows: 100,
   cell: 1,
   fps: 15,
@@ -34,8 +34,8 @@ export const meta = {
   ],
 } satisfies Meta;
 
-const W = 200, H = 100;
-const CX = 100, CY = 244, R = 196; // the globe on screen, its centre far below the frame
+const W = meta.cols, H = 100;
+const CX = W / 2, CY = 244, R = 196; // the globe on screen, its centre far below the frame
 const DAY = 1440; // seconds for one turn of the globe, and so the loop
 const SLOTS = 14, PD = 6, NC = DAY / PD; // request slots, each relaunching every PD seconds
 const LON_C = 36; // the longitude under the middle of the frame at t = 0

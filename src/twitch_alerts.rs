@@ -330,7 +330,7 @@ fn notify(app: &AppState, seen: &mut VecDeque<String>, value: &Value) -> Result<
         let activity=app.activity.lock().unwrap().record(mid,&alert);
         if let Some(event)=activity {app.tx.send(json!({"type":"activity","event":event}).to_string());}
         let mut goals = app.goals.lock().unwrap();
-        if goals.record(&mut alert, event) {
+        if goals.record(mid, &mut alert, event) {
             app.tx.send(goals.snapshot());
         }
         app.alerts.lock().unwrap().push_back(Alert {
@@ -510,16 +510,20 @@ async fn session(app: &AppState, seen: &mut VecDeque<String>) -> Result<()> {
 pub(super) async fn listen(app: Arc<AppState>) {
     let mut seen = VecDeque::new();
     loop {
-        tokio::select! {
-            result = session(&app,&mut seen) => {
-                app.oauth.support.disconnect();
-                *app.oauth.status.lock().unwrap() = result.err().map(String::from);
-                if let Ok(cfg) = config() { app.chat.ensure_irc(app.tx.clone(), &cfg.channel); }
-            },
-            _ = app.oauth.changed.notified() => {
-                app.oauth.support.disconnect();
-                continue;
-            },
+        let result = tokio::select! {
+            result = session(&app, &mut seen) => Some(result),
+            _ = app.oauth.changed.notified() => None,
+        };
+        app.oauth.support.disconnect();
+        // An OAuth replacement also drops the old WebSocket. A successful
+        // Twitch handover stays inside session() and never starts IRC.
+        match config() {
+            Ok(cfg) => app.chat.ensure_irc(app.tx.clone(), &cfg.channel),
+            Err(_) => app.chat.unconfigured(),
+        }
+        *app.oauth.status.lock().unwrap() = result.and_then(Result::err).map(String::from);
+        if result.is_none() {
+            continue;
         }
         tokio::select! { _ = sleep(Duration::from_secs(30)) => (), _ = app.oauth.changed.notified() => () }
     }
@@ -592,6 +596,34 @@ mod tests {
         let feed=app.activity.lock().unwrap().snapshot();assert_eq!(feed["entries"].as_array().unwrap().len(),1);assert_eq!(feed["entries"][0]["kind"],"gift");assert_eq!(feed["entries"][0]["amount"],5);
         let goals:Value=serde_json::from_str(&app.goals.lock().unwrap().snapshot()).unwrap();assert_eq!(goals["gift"]["total"],5);
         assert_eq!(app.alerts.lock().unwrap().len(),1);
+    }
+
+    #[test]
+    fn subscriptions_and_cheers_attach_exact_goal_deltas_to_the_alert_queue() {
+        let app = app();
+        let mut seen = VecDeque::new();
+        for (mid, kind, event) in [
+            ("a", "channel.subscribe", json!({"is_gift":false})),
+            ("b", "channel.subscription.message", json!({"cumulative_months":22})),
+            ("c", "channel.subscription.gift", json!({"is_anonymous":true,"total":8})),
+            ("d", "channel.subscribe", json!({"is_gift":true})),
+            ("e", "channel.cheer", json!({"bits":81})),
+        ] {
+            let notice = json!({"metadata":{"message_id":mid},
+                "payload":{"subscription":{"type":kind},"event":event}});
+            notify(&app, &mut seen, &notice).unwrap();
+            notify(&app, &mut seen, &notice).unwrap();
+        }
+        let queue = app.alerts.lock().unwrap();
+        let alerts: Vec<_> = queue.iter().map(|item| item.takeover.as_ref().unwrap()).collect();
+        assert_eq!(alerts.len(), 4);
+        assert_eq!(alerts[0]["goal"]["total"], 1);
+        assert_eq!(alerts[1]["amount"], 22);
+        assert_eq!(alerts[1]["goal"]["total"], 2);
+        assert_eq!(alerts[2]["goalReached"], true);
+        assert_eq!(alerts[2]["channel"], "Anonymous");
+        assert_eq!(alerts[2]["goal"]["before"], 2);
+        assert_eq!(alerts[3]["goal"], json!({"category":"bits","revision":4,"before":0,"total":81}));
     }
 
     #[tokio::test]

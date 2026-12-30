@@ -3,7 +3,7 @@
  * range with the last of the sunset behind it. The centre dashes rush at us,
  * reflector posts and telephone poles stream past, oncoming headlights swell
  * out of the vanishing point and flash by, a car ahead keeps its tail lights
- * in our beams, and now and then a motel sign glows on the roadside.
+ * in our beams, and the motel and FUEL 24 pass on opposite shoulders.
  *
  * The road is a one-point perspective: a ground point Z camera heights ahead
  * sits F/Z rows below the horizon, and a point X camera heights to the side
@@ -21,7 +21,7 @@ export const meta = {
   name: "night highway",
   category: "scenes",
   note: "a desert highway at dusk, rushing toward the mountains and last light",
-  cols: 360,
+  cols: 522,
   rows: 70,
   cell: 1,
   fps: 15,
@@ -42,7 +42,7 @@ const VIEW_TOP = 8; // include the complete moon, ridgeline, headlights and near
 const HY = 50; // the horizon row
 const VPX = W / 2; // the vanishing point's column
 const F = 110; // focal length in cells
-const T = 12; // the loop, in seconds: every motion below repeats in it
+const T = meta.loop; // the loop, in seconds: every motion below repeats in it
 const V = 16; // driving speed, in camera heights a second
 const SHUT = (V / 15) * 0.9; // how far we travel while the shutter is open
 const FAR = 112; // nothing is drawn beyond this depth
@@ -55,7 +55,18 @@ const COVER = [0, 0.3, 0.6, 1]; // how much each dot fills, against the largest
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
 
 // MOTEL in a three by five face, one string a row.
-const GLYPHS = ["101 111 111 111 100", "111 101 010 100 100", "111 101 010 110 100", "101 101 010 100 100", "101 111 010 111 111"];
+const MOTEL = ["101 111 111 111 100", "111 101 010 100 100", "111 101 010 110 100", "101 101 010 100 100", "101 111 010 111 111"];
+
+// FUEL 24 in a five by seven face.
+const FUEL = [
+  "11111 10001 11111 10000     01110 00010",
+  "10000 10001 10000 10000     10001 00110",
+  "10000 10001 10000 10000     00001 01010",
+  "11110 10001 11110 10000     00010 10010",
+  "10000 10001 10000 10000     00100 11111",
+  "10000 10001 10000 10000     01000 00010",
+  "10000 01110 11111 11111     11111 00010",
+];
 
 function hash(x: number, y: number): number {
   let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263);
@@ -278,6 +289,66 @@ export default function nightHighway(): Frame {
     }
   };
 
+  // Front-facing signs use the same projection as the roadside posts.
+  // Sample the letters without the shutter smear used for their supports.
+  function neon(z: number, left: number, right: number, base: number, top: number, face: string[]) {
+    const d = F / z, pole = (left + right) / 2;
+    box(pole - 0.09, pole + 0.09, 0, base, z, 0.08, 0.07, 0.1, 1);
+    const x0 = VPX + left * d, x1 = VPX + right * d;
+    const y0 = HY + (1 - top) * d, y1 = HY + (1 - base) * d;
+    const bw = x1 - x0, dx = bw / (face[0].length + 3), dy = (y1 - y0) / (face.length + 3);
+    const fade = smooth(FAR, 85, z);
+    type Neon = [number, number, number];
+    const teal: Neon = [0.48, 1.6, 1.49], coral: Neon = [1.6, 0.51, 0.61];
+    const fuel = face === FUEL;
+    const letters = fuel ? teal : coral, border = fuel ? coral : teal;
+    // The post picks up the light from the sign. Fade its spill as the sign
+    // leaves the frame so no glow hangs over an empty shoulder.
+    const spill = fade * smooth(0, 1, Math.min(x1, W-x0, y1-VIEW_TOP) / (0.6*bw));
+    const centre = (x0+x1)/2;
+    rect(centre, centre+0.055*d, y1, HY+d, ...letters, 0.24*fade);
+    glow(centre, (y0+y1)/2, 0, 1.5+bw*0.36, 0, ...letters, 0.31*spill);
+    // Draw lit runs with fractional edge coverage. Thin neon strokes remain
+    // visible between pixels as the sign grows out of the horizon.
+    rect(x0, x1, y0, y1, ...border, fade);
+    rect(x0+0.7*dx, x1-0.7*dx, y0+0.7*dy, y1-0.7*dy, 0.12, 0.07, 0.14, fade);
+    for (let row = 0; row < face.length; row++) {
+      const y = y0 + (row+1.5)*dy;
+      for (let col = 0; col < face[row].length; col++) {
+        if (face[row][col] !== "1") continue;
+        const start = col;
+        while (face[row][col+1] === "1") col++;
+        rect(x0+(start+1.5)*dx, x0+(col+2.5)*dx, y, y+dy, ...letters, fade);
+      }
+    }
+  }
+
+  function fuelStop(z: number) {
+    const d = F / z, fade = smooth(FAR, 85, z);
+    const panel = (xa: number, xb: number, low: number, high: number, r: number, g: number, b: number) =>
+      rect(VPX + xa*d, VPX + xb*d, HY + (1-high)*d, HY + (1-low)*d, r, g, b, fade);
+    // Shop windows, red fascia and warm lights under the canopy.
+    panel(-19, -11, 0, 1.7, 0.08, 0.065, 0.12);
+    for (let i = 0; i < 9; i++) {
+      const x = -18.8 + i*0.85, light = 0.42 + 0.09 * Math.sin(i*2.3);
+      panel(x, x+0.68, 0.35, 1.48, light, light*0.85, light*0.65);
+      panel(x, x+0.68, 0.88, 0.98, 0.16, 0.11, 0.13);
+    }
+    panel(-20, -10.25, 1.75, 2.25, 0.095, 0.14, 0.2);
+    panel(-20, -10.25, 2, 2.15, 0.91, 0.23, 0.13);
+    panel(-19.8, -10.45, 1.75, 1.9, 1, 0.82, 0.46);
+    for (const x of [-19, -15.6, -12.2]) {
+      const lamp = VPX + (x+0.6)*d;
+      glow(lamp, HY-0.75*d, 0.12*d, 0.4*d, d, 1, 0.72, 0.4, 0.65*fade);
+      panel(x, x+0.22, 0, 1.75, 0.18, 0.165, 0.21);
+      panel(x+0.22, x+1.1, 0, 1.15, 0.6, 0.12, 0.14);
+      panel(x+0.22, x+1.1, 0.65, 1.15, 0.9, 0.79, 0.67);
+      panel(x+0.33, x+1, 0.8, 1, 0.06, 0.18, 0.22);
+      panel(x-0.18, x+1.3, 0, 0.14, 0.25, 0.21, 0.19);
+      glow(lamp, HY+d, 0.08*d, 0.35*d, 1.5*d, 0.9, 0.52, 0.24, 0.35*fade);
+    }
+  }
+
   return (t, { color } = {}) => {
     const tt = ((t % T) + T) % T;
     const cam = V * tt; // how far we have driven this loop
@@ -287,7 +358,9 @@ export default function nightHighway(): Frame {
       const z = FAR - (V + 16) * ((((tt - t0) % T) + T) % T);
       if (z > 0.7) cars.push(z);
     }
-    const sign = FAR - V * ((tt + 6.1) % T); // close enough to read on the first frame
+    // Half a drive apart in world space, including across the loop boundary.
+    const motel = FAR - V * ((tt + 6.1) % T);
+    const fuel = FAR - V * ((tt + 6.1 + T/2) % T);
 
     // sky
     fr.set(sr), fg.set(sg), fb.set(sb), ff.set(sfloor);
@@ -398,10 +471,10 @@ export default function nightHighway(): Frame {
         }
       }
     }
-    if (sign > 0.7) {
-      things.push([sign + 3, () => {
+    if (motel > 0.7) {
+      things.push([motel + 3, () => {
         // the motel itself, low, set back, its windows warm
-        const d = F / (sign + 3);
+        const d = F / (motel + 3);
         const x0 = VPX + 7 * d, x1 = VPX + 14 * d, y0 = HY + (1 - 1.3) * d, y1 = HY + d;
         rect(x0, x1, y0, y1, 0.06, 0.05, 0.08, 1);
         for (let i = 0; i < 6; i++) {
@@ -410,33 +483,12 @@ export default function nightHighway(): Frame {
           rect(wx, wx + 0.5 * (x1 - x0) / 6, y0 + 0.35 * (y1 - y0), y0 + 0.6 * (y1 - y0), 1, 0.7, 0.35, 0.9);
         }
       }]);
-      things.push([sign, () => {
-        const d = F / sign;
-        box(4.6, 4.72, 0, 2.4, sign, 0.05, 0.04, 0.06, 1);
-        const x0 = VPX + 3.0 * d, x1 = VPX + 6.3 * d, y0 = HY + (1 - 3.6) * d, y1 = HY + (1 - 2.4) * d;
-        const bw = x1 - x0;
-        const c0 = Math.max(0, Math.floor(x0)), c1 = Math.min(W - 1, Math.ceil(x1) - 1);
-        const r0 = Math.max(0, Math.floor(y0)), r1 = Math.min(H - 1, Math.ceil(y1) - 1);
-        for (let r = r0; r <= r1; r++) {
-          for (let x = c0; x <= c1; x++) {
-            const k = r * W + x;
-            const u = ((x + 0.5 - x0) / bw) * 22 - 1.5, v = ((r + 0.5 - y0) / (y1 - y0)) * 8 - 1.5;
-            let cr = 0.1, cg = 0.04, cb = 0.1;
-            if (bw < 9) {
-              (cr = 1), (cg = 0.4), (cb = 0.5); // too far to read: a pink point
-            } else if (u < -0.8 || u > 19.8 || v < -0.8 || v > 5.8) {
-              (cr = 0.3), (cg = 0.95), (cb = 0.88); // the neon border
-            } else if (u >= 0 && v >= 0 && u < 19 && v < 5) {
-              const col = Math.floor(u), lit = col % 4 !== 3 && GLYPHS[Math.floor(v)][col] === "1";
-              if (lit) (cr = 1), (cg = 0.32), (cb = 0.38);
-            }
-            const a = overlap(x, x + 1, x0, x1) * overlap(r, r + 1, y0, y1);
-            fr[k] = mix(fr[k], cr, a), fg[k] = mix(fg[k], cg, a), fb[k] = mix(fb[k], cb, a), ff[k] = mix(ff[k], 0.15, a);
-          }
-        }
-        const fade = smooth(FAR, 85, sign);
-        glow((x0 + x1) / 2, (y0 + y1) / 2, 0, 1.5 + bw * 0.35, 0, 1, 0.3, 0.45, 0.35 * fade);
-      }]);
+      things.push([motel, () => neon(motel, 3, 6.3, 2.4, 3.6, MOTEL)]);
+    }
+    if (fuel > 0.7) {
+      // The pumps are set back slightly beyond their sign.
+      things.push([fuel + 3.5, () => fuelStop(fuel + 3.5)]);
+      things.push([fuel, () => neon(fuel, -9.15, -2.95, 2.1, 3.65, FUEL)]);
     }
     things.push([ahead, () => {
       // the car in front, its back lit by our beams

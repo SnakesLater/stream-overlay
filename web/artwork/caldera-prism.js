@@ -1,6 +1,6 @@
 import * as volcano from './volcano-night.ts';
 import * as salt from './salt-flat.ts';
-import { random } from './scenic-details.js';
+import { random, hash } from './scenic-details.js';
 
 const SIDE = 120, CENTER = 200, COLS = SIDE * 2 + CENTER, ROWS = 100;
 const hues = [18, 175, 275, 325];
@@ -28,16 +28,32 @@ export default function calderaPrism({ seed = 0 } = {}) {
   // Both flanks share one volcano frame, mirrored across the central prism.
   const erupt = volcano.default(), prism = salt.default();
   const lavaColor = new Uint8Array(200 * 100), prismColor = new Uint8Array(200 * 100);
+  // Feather both flanks into the salt sky. A fixed mask keeps the join
+  // stable while the smoke, reflection and lava continue to move.
+  const blend = Array.from({length: ROWS}, (_, y) => {
+    const offsets = [];
+    for (let x = 0; x < 40; x++) {
+      const t = x / 40;
+      if (hash(x, y) >= t * t * (3 - 2 * t)) offsets.push(x);
+    }
+    return offsets;
+  });
   const render = (time, { color } = {}) => {
     const lava = erupt(time, { color: lavaColor }).split('\n');
     const middle = prism(time, { color: prismColor }).split('\n');
     const lines = [];
     for (let y = 0; y < ROWS; y++) {
       const flank = lava[y].slice(40, 40 + SIDE);
-      lines.push(flank + middle[y] + [...flank].reverse().join(''));
+      const sky = [...middle[y]];
+      for (const x of blend[y]) sky[x] = sky[CENTER - 1 - x] = lava[y][160 + x];
+      lines.push(flank + sky.join('') + [...flank].reverse().join(''));
       if (color) {
         const at = y * COLS, sourceAt = y * 200;
         color.set(prismColor.subarray(sourceAt, sourceAt + CENTER), at + SIDE);
+        for (const x of blend[y]) {
+          const ink = lavaOffset + lavaColor[sourceAt + 160 + x];
+          color[at + SIDE + x] = color[at + SIDE + CENTER - 1 - x] = ink;
+        }
         for (let x = 0; x < SIDE; x++) {
           const ink = lavaOffset + lavaColor[sourceAt + 40 + x];
           color[at + x] = ink; color[at + COLS - 1 - x] = ink;

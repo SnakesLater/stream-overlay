@@ -1,303 +1,331 @@
-// The artwork occupies the middle of the existing 1920px strip. Its local
-// coordinates are the native dimensions of the three scenic plates.
-const plates = Object.fromEntries(['snow-train', 'edge-orbit', 'earthrise'].map(name => {
-  const image = new Image();
-  image.src = 'artwork/' + name + '.png';
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'none';
-  video.src = 'artwork/' + name + '.webm';
-  return [name, { image, video, lastTime: -1 }];
-}));
+// Project the server snapshot onto a deterministic board. The scheduler owns the visible clock.
+const pi = Math.PI, sin = Math.sin, cos = Math.cos;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(x, b)), ease = (x) => 1 - (1 - clamp(x)) ** 3;
+const rng = i => {
+  const v = sin(i * 44.913 + 7.721) * 52937;
+  return v - Math.floor(v);
+};
+const W = 1854, H = 206, cyan = '#69f1da', gold = '#ffd176', paper = '#fff2d5', red = '#ff846c',
+      blue = '#74ccff', dim = '#8caac1';
+const ally = [
+  '      11         ', '    122211       ', '     132221  1   ', '  1   133221111  ', '12211113344422311',
+  ' 1332222233331111', '12211113344422311', '  1   133221111  ', '     132221  1   ', '    122211       ',
+  '      11         '
+];
+const rival = [
+  ' 11       11   ', '  22     2221  ', '   33111331    ', ' 111233332111  ', '12221444412221 ',
+  ' 111233332111  ', '   33111331    ', '  22     2221  ', ' 11       11   '
+];
 
-const clamp = n => Math.max(0, Math.min(1, n));
-const number = n => n.toLocaleString('en-US');
-let visible = true;
-let orbitSurround;
-let featherMask;
+export function brickWall(target) {
+  const step = Math.ceil(target / 250), count = Math.ceil(target / step),
+        cols = Math.min(count, Math.ceil(Math.sqrt(10 * count))), rows = Math.ceil(count / cols);
+  const pitch = Math.min(58, 1468 / cols), h = Math.min(22, 85 / rows);
+  const cells = Array.from({length: count}, (_, i) => ({
+    x: 770 + (i % cols - (cols - 1) / 2) * pitch,
+    y: 13 + Math.floor(i / cols) * h,
+    w: pitch - 3,
+    h: h - (h < 10 ? 1.5 : 3),
+    i
+  }));
+  // Break exposed bricks in clusters. Replaying this order restores the same holes after a reload.
+  const order = [], heads = Array.from({length: cols}, (_, i) => cells.filter((a) => a.i % cols === i));
+  let center = 0;
+  for (let i = 0; i < count; i++) {
+    const open = heads.filter((a) => a.length);
+    if (i % 7 === 0) center = open[Math.floor(rng(900 + i) * open.length)].at(-1).x;
+    const d = (a) => Math.abs(a.at(-1).x - center) - a.at(-1).y * pitch * 2 / h;
+    const col = open.reduce((a, b) => d(a) < d(b) ? a : b);
+    order.push(col.pop());
+  }
+  return {order, step};
+}
 
-function orbitalSurround() {
-  if (orbitSurround) return orbitSurround;
-  const surface = document.createElement('canvas');
-  surface.width = 1120; surface.height = 180;
-  const ctx = surface.getContext('2d');
-  ctx.translate(80, 0);
-  // Match the globe in the 800px plate: source centre (100,244), radius
-  // 196, cropped at row 36 and rendered in four-pixel cells. Continue the
-  // same circle past both cut edges instead of ending it on a vertical seam.
-  ctx.font = '7px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (let x = -44; x < 844; x += 4) {
-    if (x >= 0 && x < 800) continue;
-    const limb = 832 - Math.sqrt(784 ** 2 - (x + 2 - 400) ** 2);
-    for (let y = Math.ceil(limb / 4) * 4; y < 180; y += 4) {
-      const bright = Math.max(0, 1 - (y - limb) / 35);
-      ctx.fillStyle = x < 0 ? (bright > 0.5 ? '#40609c' : '#152142')
-        : bright > 0.5 ? '#faae40' : '#a94f16';
-      ctx.fillText((x + y) % 12 ? '·' : '•', x + 2, y + 2);
+let cachedWall;
+
+export function drawGoal(c, kind, goal, clock, arrival, reduced, viewport) {
+  c.save();
+  c.translate(viewport.x, viewport.y);
+  c.beginPath();
+  c.rect(0, 0, W, H);
+  c.clip();
+  if (reduced) {
+    clock = 0;
+    arrival = null;
+  }
+  const {target, leader} = goal;
+  const amount = arrival ? arrival.total - arrival.before : 0;
+  const total = arrival?.total ?? goal.total;
+  const ship = kind === 'gift' && arrival && clock < 3.7 ? {before: arrival.before, pilot: arrival.name, amount} : null;
+  const ball = kind === 'bits' && arrival && arrival.before < target ? {from: arrival.before, amount, name: arrival.name} : null;
+  if (kind === 'gift')
+    fleetFrame();
+  else
+    ballFrame();
+  c.restore();
+  function box(x, y, w, h, col) {
+    c.fillStyle = col;
+    c.fillRect(x, y, w, h);
+  }
+  function text(s, x, y, size, col = paper, align = 'left', max = 1854) {
+    c.fillStyle = col;
+    c.textAlign = align;
+    c.textBaseline = 'middle';
+    c.font = 'bold ' + size + 'px monospace';
+    c.fillText(s, x, y, max);
+  }
+  function line(x, y, a, b, col, w = 1) {
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(a, b);
+    c.strokeStyle = col;
+    c.lineWidth = w;
+    c.stroke();
+  }
+  function dot(x, y, r, col) {
+    c.fillStyle = col;
+    c.beginPath();
+    c.arc(x, y, r, 0, pi * 2);
+    c.fill();
+  }
+  function halo(x, y, r, col) {
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, col);
+    g.addColorStop(1, col.slice(0, 7) + '00');
+    box(x - r, y - r, 2 * r, 2 * r, g);
+  }
+  function background(second) {
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, second ? '#081626' : '#081122');
+    g.addColorStop(1, second ? '#08111c' : '#102539');
+    box(0, 0, W, H, g);
+    for (let i = 0; i < 210; i++) {
+      let x = (rng(i) * 1560 - clock * (i % 3 + 1) * 1.5 % 1560 + 1560) % 1560, y = rng(i + 400) * 206;
+      box(x | 0, y | 0, i % 8 ? 2 : 3, 2, i % 8 ? '#36516a' : '#8bbdd6');
     }
+    for (let x = 31; x < 1536; x += 47)
+      for (let y = 10; y < 206; y += 47) box(x, y, 2, 2, '#54748b');
   }
-  // A soft continuation of the dawn spills into the right-hand star field.
-  // Cache this once; no gradient construction or particle loop per frame.
-  const dawn = ctx.createRadialGradient(790, 158, 4, 790, 158, 222);
-  dawn.addColorStop(0, 'rgba(255, 220, 148, 0.45)');
-  dawn.addColorStop(0.18, 'rgba(250, 174, 64, 0.27)');
-  dawn.addColorStop(0.5, 'rgba(190, 91, 30, 0.10)');
-  dawn.addColorStop(1, 'rgba(160, 71, 25, 0)');
-  ctx.fillStyle = dawn; ctx.fillRect(568, 0, 444, 180);
-  orbitSurround = surface;
-  return surface;
-}
-
-function softenedPlate(scene, source, frameNumber) {
-  if (!featherMask) {
-    featherMask = document.createElement('canvas');
-    featherMask.width = 800; featherMask.height = 180;
-    const ctx = featherMask.getContext('2d');
-    const fade = ctx.createLinearGradient(0, 0, 800, 0);
-    fade.addColorStop(0, 'transparent'); fade.addColorStop(0.035, '#fff');
-    fade.addColorStop(0.94, '#fff'); fade.addColorStop(1, 'transparent');
-    ctx.fillStyle = fade; ctx.fillRect(0, 0, 800, 180);
+  function hud(progress, limit, label, person, color, unit) {
+    box(1540, 0, 314, H, '#071823');
+    box(1540, 0, 2, H, '#406674');
+    const n = Math.max(0, limit - progress);
+    text(label, 1564, 23, 18, color);
+    text(n ? n.toLocaleString() : 'CLEAR', 1562, 72, 53, n ? paper : color, 'left', 161);
+    if (n) text('TO GO', 1827, 83, 22, dim, 'right');
+    for (let i = 0; i < 24; i++)
+      box(1564 + 11 * i, 108, 8, 11, (i + 1) / 24 <= progress / limit ? color : '#244557');
+    text(
+        progress.toLocaleString() + ' / ' + limit.toLocaleString() + ' ' + unit, 1564, 143, 21, paper, 'left',
+        267);
+    text(
+        person     ? 'LAST  ' + person :
+            leader ? 'TOP  ' + leader.name + '  ' + leader.amount.toLocaleString() :
+                     'AWAITING SIGNAL',
+        1564, 180, 18, dim, 'left', 265);
   }
-  if (!scene.blended) {
-    scene.blended = document.createElement('canvas');
-    scene.blended.width = 800; scene.blended.height = 180;
-  }
-  if (scene.blendedFrame !== frameNumber) {
-    const ctx = scene.blended.getContext('2d');
-    ctx.clearRect(0, 0, 800, 180);
-    ctx.drawImage(source, 0, 0, 800, 180);
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.drawImage(featherMask, 0, 0);
-    ctx.globalCompositeOperation = 'source-over';
-    scene.blendedFrame = frameNumber;
-  }
-  return scene.blended;
-}
-
-export function setGoalArtVisible(value) {
-  visible = value;
-  if (!visible) for (const { video } of Object.values(plates)) video.pause();
-}
-
-function plate(ctx, name, time, reducedMotion, y = 0) {
-  const scene = plates[name];
-  const { image, video } = scene;
-  if (reducedMotion) {
-    video.pause();
-    scene.lastTime = -1;
-  } else {
-    if (time < scene.lastTime || scene.lastTime < 0) {
-      video.currentTime = 0;
+  function craft(x, y, k, friendly, i, tilt = 0) {
+    const art = friendly ? ally : rival,
+          colors = friendly ? ['', '#19617d', '#32becc', cyan, paper] : ['', '#793e52', '#d45056', red, gold];
+    c.save();
+    c.translate(Math.round(x), Math.round(y));
+    c.rotate(tilt);
+    c.scale(friendly ? -k : k, k);
+    c.translate(-art[0].length / 2, -art.length / 2);
+    if (friendly) {
+      box(-3, 4, 5, 3, '#2aa0d6');
+      box(-6 - 2 * sin(i + clock * 9), 5, 9, 1, paper);
     }
-    if (visible && video.paused && !video.ended) video.play().catch(() => {});
-    scene.lastTime = time;
+    for (let r = 0; r < art.length; r++)
+      for (let j = 0; j < art[r].length; j++)
+        if (+art[r][j]) box(j, r, 1.03, 1.03, colors[+art[r][j]]);
+    c.restore();
   }
-  const playing = !reducedMotion && video.readyState >= 2;
-  const source = playing ? video : image;
-  if (!playing && !image.naturalWidth) return;
-  const frameNumber = playing ? (video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime) : -1;
-  ctx.drawImage(name === 'snow-train' ? source : softenedPlate(scene, source, frameNumber), 0, y, 800, 180);
-}
-
-export function pauseGoalArt() {
-  for (const scene of Object.values(plates)) {
-    if (scene.lastTime < 0) continue;
-    scene.video.pause();
-    scene.lastTime = -1;
+  function place(i, side) {
+    const rows = target <= 3 ? target : target <= 18 ? 3 : 5, col = Math.floor(i / rows), row = i % rows;
+    let x = side ? 1028 + col * Math.min(120, 425 / Math.max(1, Math.ceil(target / rows) - 1)) :
+                   470 - col * Math.min(118, 410 / Math.max(1, Math.ceil(target / rows) - 1));
+    const y = (row + 0.5) * (151 / rows) + 22;
+    return [
+      x + (side ? 1 : -1) * Math.abs(row - (rows - 1) / 2) * 13 + 4 * sin(i + clock * 1.4),
+      y + sin(i * 7 + clock * 2) * (side ? 7 : 3)
+    ];
   }
-}
-
-function fireworks(ctx, t) {
-  const colors = ['#ffd36a', '#8de0d0', '#ff9387'];
-  for (let burst = 0; burst < 3; burst++) {
-    const age = (t + burst * 0.84) % 2.9;
-    const x = 220 + burst * 204;
-    const y = 34 + (burst % 2) * 17;
-    ctx.fillStyle = colors[burst];
-    if (age < 0.4) {
-      ctx.fillRect(x, 125 - (125 - y) * age / 0.4, 2, 7);
-      continue;
+  function fleetFrame() {
+    background(false);
+    const age = ship ? clock : 0;
+    const progress = ship ? clamp(age / 3.7) : 1;
+    const joined = Math.min(total, target), from = ship ? Math.min(ship.before, target) : joined;
+    // A batch arrives in a staggered wave. The HUD advances on impact.
+    const approach = i => i < from ? 1 : clamp((age - (i - from) * .8 / Math.max(1, joined - from - 1)) / 2.8);
+    let defeated = from;
+    while (defeated < joined && approach(defeated) >= .57) defeated++;
+    const size = target > 36 ? 1.75 : target > 18 ? 2.1 : 3.45;
+    halo(755, 200, 288, '#315986a0');
+    for (let y = 133; y < 206; y += 3) {
+      let r = Math.sqrt(Math.max(0, 450 ** 2 - (583 - y) ** 2));
+      box(752 - r, y, r * 2, 3, y < 138 ? '#418397' : y < 146 ? '#1b4761' : '#102539');
+      for (let i = 0; i < r * 2; i += 5)
+        if (rng(Math.floor(y / 7) * 190 + Math.floor((i - r) / 14)) > 0.47)
+          box(752 - r + i, y, 5, 2, y < 149 ? '#386183' : '#21455e');
     }
-    const phase = (age - 0.4) / 1.6;
-    if (phase > 1) continue;
-    ctx.globalAlpha = 1 - phase;
-    for (let i = 0; i < 18; i++) {
-      const angle = i * Math.PI / 9;
-      const radius = Math.sqrt(phase) * (i % 2 ? 32 : 48);
-      ctx.fillRect(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius + 14 * phase ** 2, 3, 3);
+    text('HOSTILES  /  ' + String(target - defeated).padStart(2, '0'), 26, 15, 17, red);
+    text('DEFENDERS  /  ' + String(defeated).padStart(2, '0'), 1516, 15, 17, cyan, 'right');
+    text('M A G I   / /   O R B I T A L   G U A R D', 760, 16, 16, dim, 'center');
+    const first = joined < target ? joined : -1;
+    for (let i = 0; i < target; i++) {
+      const [x, y] = place(i, false), [dx, dy] = place(i, true);
+      const a = approach(i);
+      if (i >= joined || a < 0.57) craft(x, y, size, false, i);
+      if (i >= joined) continue;
+      const t = ease(a / 0.58), u = dx + (1570 - dx) * (1 - t) - 115 * sin(pi * t);
+      let v = dy + (190 - dy) * (1 - t) - 45 * sin(pi * t);
+      if (a > 0.42 && a < 0.6) {
+        let p = clamp((a - 0.42) / 0.15);
+        line(u, v, u + (x - u) * p, v + (y - v) * p, '#28d8c460', 8);
+        line(u, v, u + (x - u) * p, v + (y - v) * p, paper, 2);
+      }
+      if (a >= 0.57 && a < 0.96) {
+        let z = (a - 0.57) / 0.39;
+        halo(x, y, 65 * (1 - z) + 15, '#ff985cbd');
+        for (let j = 0; j < 24; j++) {
+          const r = (12 + rng(i * 34 + j) * 52) * z;
+          box(x + cos(j * 2.4) * r, y + sin(j * 2.4) * r, 6 * (1 - z), 5 * (1 - z), j % 2 ? gold : red);
+        }
+      }
+      if (a === 1 && first >= 0 && i === Math.floor(clock / 2) % joined) {
+        const f = clock / 2 % 1, [ox, oy] = place(first, false);
+        v -= sin(pi * clamp((f - 0.46) * 2)) * Math.min(24, dy - 32);
+        if (f < 0.86) {
+          let q = f / 0.86;
+          line(ox + (dx - ox) * q, oy + (dy - oy) * q, ox + (dx - ox) * q + 32, oy + (dy - oy) * q, red, 3);
+        }
+      }
+      if (a < 0.55) {
+        line(u, v, u + 85 * (1 - a), v + 12, '#58ecff65', 4);
+        halo(u, v, 49, '#5cbfff9a');
+      }
+      craft(u, v, size, true, i, a < 0.56 ? 0.4 * sin(a * 11) : 0);
     }
-    ctx.globalAlpha = 1;
+    const pilot = arrival?.name;
+    text(
+        ship              ? ship.pilot + '  //  +' + ship.amount :
+            joined === target ? 'ORBIT SECURED' :
+            joined        ? 'HOLD THE LINE' :
+                            'AWAITING REINFORCEMENTS',
+        762, 89, ship ? 29 : 25, ship ? gold : paper, 'center', 410);
+    text(
+        ship              ? progress < 0.35  ? 'INBOUND' :
+                             progress < 0.73 ? 'TARGET LOCK' :
+     'IN FORMATION' :
+            joined === target ? 'ALL SECTORS CLEAR' :
+                            'SECTOR  03',
+        762, 118, 16, cyan, 'center');
+    hud(defeated === joined ? total : defeated, target, '01   /   SUB GOAL', pilot, cyan, 'SUBS');
   }
-}
-
-function train(ctx, t, cars, completed, arrival, reducedMotion) {
-  plate(ctx, 'snow-train', t, reducedMotion);
-  // The rail deck in the original scene is 36 cells below this crop's top.
-  const rail = 144;
-  const nose = arrival ? 84 + 132 * (1 - clamp(t / 4)) ** 2 : 182 - t * (completed ? 18 : 9);
-  if (completed) {
-    ctx.fillStyle = '#1f2938';
-    ctx.fillRect(9, 95, 176, 43);
-    ctx.fillStyle = '#a7c2d7';
-    ctx.fillRect(2, 93, 190, 3);
-    ctx.fillRect(14, 110, 3, 32);
-    ctx.fillRect(180, 110, 3, 32);
-    ctx.fillStyle = '#ffe5a4';
-    ctx.font = 'bold 14px monospace';
-    ctx.save();
-    ctx.beginPath(); ctx.rect(16, 96, 161, 16); ctx.clip();
-    const sign = 'THANKS FOR THE RIDE, CHAT   •   ';
-    const period = ctx.measureText(sign).width;
-    const x = 17 - (Math.max(0, t - 1) * 34) % period;
-    ctx.fillText(sign, x, 109);
-    ctx.fillText(sign, x + period, 109);
-    ctx.restore();
-    fireworks(ctx, t);
+  function paddle(x, dir, lift) {
+    c.save();
+    c.translate(x, 177);
+    c.scale(dir, 1);
+    c.rotate(0.21 - 0.58 * lift);
+    c.lineCap = 'round';
+    line(0, 0, 90, 0, '#1c636b', 19);
+    line(0, -2, 90, -2, cyan, 13);
+    line(9, -4, 83, -4, paper, 3);
+    dot(0, 0, 6, '#0a3444');
+    dot(0, 0, 3, gold);
+    c.restore();
   }
-  ctx.save();
-  ctx.translate(nose, rail);
-  ctx.fillStyle = '#fee5a0';
-  ctx.beginPath();
-  ctx.moveTo(0, -8); ctx.lineTo(-48, -17); ctx.lineTo(-48, -5); ctx.closePath();
-  ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
-  ctx.fillStyle = '#a3333e';
-  ctx.beginPath();
-  ctx.moveTo(0, -4); ctx.lineTo(11, -19); ctx.lineTo(31, -19);
-  ctx.lineTo(31, -26); ctx.lineTo(53, -26); ctx.lineTo(53, -3); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#ffe7ac'; ctx.fillRect(3, -9, 5, 3); ctx.fillRect(35, -21, 12, 8);
-  ctx.fillStyle = '#c0d0df'; ctx.fillRect(29, -28, 26, 3); ctx.fillRect(7, -4, 48, 3);
-  for (let i = 0; i < Math.ceil(cars); i++) {
-    const coupling = clamp(cars - i);
-    const x = 58 + i * 57 + (1 - coupling) * 24;
-    ctx.globalAlpha = coupling;
-    ctx.fillStyle = '#8799ab'; ctx.fillRect(x - 6, -6, 8, 2);
-    ctx.fillStyle = '#782e3c'; ctx.fillRect(x, -22, 53, 19);
-    ctx.fillStyle = '#d8e7ed'; ctx.fillRect(x + 1, -24, 51, 3);
-    ctx.fillStyle = '#ffcb75';
-    for (let j = 0; j < 4; j++) ctx.fillRect(x + 5 + 12 * j, -18, 8, 7);
-    ctx.fillStyle = '#17202b'; ctx.fillRect(x + 5, -4, 6, 4); ctx.fillRect(x + 43, -4, 6, 4);
-  }
-  ctx.restore();
-
-}
-
-function orbit(ctx, t, completed, arrival, reducedMotion) {
-  const reveal = completed ? (arrival ? clamp(t / 3) : 1) : 0;
-  if (reveal < 1) {
-    ctx.globalAlpha = 1 - reveal;
-    ctx.drawImage(orbitalSurround(), -80, 0);
-    ctx.globalAlpha = 1;
-  }
-  if (reveal < 1) plate(ctx, 'edge-orbit', t, reducedMotion);
-  else plates['edge-orbit'].video.pause();
-  if (reveal > 0) {
-    ctx.globalAlpha = reveal;
-    plate(ctx, 'earthrise', t, reducedMotion, (1 - reveal) * 48);
-    ctx.globalAlpha = 1;
-    if (reveal < 1) {
-      const dawn = ctx.createRadialGradient(593, 103, 0, 593, 103, 180);
-      dawn.addColorStop(0, '#fff3be');
-      dawn.addColorStop(0.2, '#ffb259');
-      dawn.addColorStop(1, 'rgba(255, 139, 66, 0)');
-      ctx.fillStyle = dawn;
-      ctx.globalAlpha = Math.sin(Math.PI * reveal) * 0.8;
-      ctx.fillRect(413, 0, 360, 180);
-      ctx.globalAlpha = 1;
+  function ballFrame() {
+    background(true);
+    if (cachedWall?.target !== target) cachedWall = {...brickWall(target), target: target};
+    const {order, step} = cachedWall;
+    // Bound visible play time while crediting all Bits, including overflow.
+    const damage = ball ? Math.min(total, target) - ball.from : 0;
+    const n = Math.min(7, Math.ceil(damage / step));
+    const age = ball ? clock : 0, fly = ball ? clamp((age - 1.6) / (0.73 * n)) * n : 0;
+    const hit = ball ? Math.min(n, Math.floor(fly + 0.5)) : 0;
+    const impact = i => i === n ? total : Math.round(ball.from + damage * i / n);
+    const popped = ball ? impact(hit) : total;
+    const palette = ['#ff8863', '#ffc66a', '#ffdf91', '#73d6ed', '#3cc7bd'];
+    for (let i = 0; i < order.length; i++) {
+      const {x, y, w, h} = order[i], fraction = clamp((popped - i * step) / Math.min(step, target - i * step));
+      if (fraction === 1) continue;
+      const ink = palette[Math.floor((y - 13) / 17) % 5], x0 = x - w / 2;
+      box(x0, y, w, h, ink + '54');
+      box(x0, y, w * (1 - fraction), h - (h < 8 ? 1 : 3), ink);
+      box(x0 + 2, y + 1, w * (1 - fraction) * 0.46, h < 8 ? 1 : 2, '#ffffff76');
+      if (fraction > 0) line(x0 + w * 0.3, y, x0 + w * 0.65, y + h, paper, 1.5);
     }
-  }
-  // A small telemetry scope and a twin-array satellite in the foreground.
-  ctx.strokeStyle = '#68c3b2'; ctx.lineWidth = 1;
-  for (const radius of [13, 24]) {
-    ctx.beginPath(); ctx.arc(42, 36, radius, 0, 2 * Math.PI); ctx.stroke();
-  }
-  ctx.beginPath(); ctx.moveTo(42, 36);
-  ctx.lineTo(42 + 24 * Math.cos(t * 1.6), 36 + 24 * Math.sin(t * 1.6)); ctx.stroke();
-  ctx.fillStyle = '#bbf2df'; ctx.fillRect(52, 23, 3, 3);
-  ctx.save();
-  ctx.translate(174 + 22 * t, 61 - 13 * Math.sin(t / 4)); ctx.rotate(-0.18);
-  ctx.fillStyle = '#e2caa2'; ctx.fillRect(-29, -1, 58, 3);
-  for (const x of [-30, 11]) {
-    ctx.fillStyle = '#4977a6'; ctx.fillRect(x, -8, 20, 17);
-    ctx.strokeStyle = '#a6c4df'; ctx.strokeRect(x, -8, 20, 17);
-    ctx.fillStyle = '#b3c5d6'; ctx.fillRect(x + 9, -8, 1, 17); ctx.fillRect(x, 0, 20, 1);
-  }
-  ctx.fillStyle = '#ece5cb'; ctx.fillRect(-6, -6, 13, 13);
-  ctx.restore();
-}
-
-function pep(kind, total, target) {
-  const gift = kind === 'gift';
-  if (total >= target) return gift ? 'Look at that train. You built that.' : 'There it is, chat. Enjoy the view.';
-  if (total >= target * 0.9) {
-    if (gift) return 'One more car. I can see the station.';
-    const left = target - total;
-    return number(left) + (left === 1 ? ' bit' : ' bits') + ' to sunrise.';
-  }
-  if (total >= target * 0.75) return gift ? 'Next stop is getting close.' : 'First light on the horizon.';
-  if (total >= target * 0.5) return "Woah... We’re halfway there!";
-  if (total > 0) return gift ? (total === 1 ? 'First car’s lit. Grab a window seat.' : 'More windows lighting up.') : 'We’ve got ignition.';
-  return gift ? 'All aboard. Gift a sub to add a car.' : 'Cheer us into sunrise.';
-}
-
-// Fixed seeds keep the sky stable between frames and in reduced-motion mode.
-function drawAtmosphere(ctx, snow, t, bounds = { x: 36, y: 13, width: 1851, height: 188 }) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
-  ctx.clip();
-  ctx.fillStyle = snow ? '#d9e8f4' : '#c9dafa';
-  for (let i = 0; i < (snow ? 138 : 96); i++) {
-    const depth = (i % 7) / 6;
-    const x = bounds.x + (i * 787 + (snow ? t * (6 + 9 * depth) : 0)) % bounds.width;
-    const y = bounds.y + (i * 89 + i * i * 7 + (snow ? t * (12 + 18 * depth) : 0)) % bounds.height;
-    const overArt = x >= 591 && x < 1391 && y >= 22 && y < 192;
-    // Keep stars in the scene's sky, above its planetary horizon.
-    if (!snow) {
-      const localX = x - 591, localY = y - 22;
-      const limb = Math.abs(localX - 400) < 784
-        ? 832 - Math.sqrt(784 ** 2 - (localX - 400) ** 2) : Infinity;
-      if ((overArt && y > 47) || localY > limb - 5) continue;
+    for (let j = 0; j < 2; j++) {
+      let x = j ? 1385 : 148;
+      dot(x, 127, 22, '#142d46');
+      dot(x, 127, 16, j ? cyan : gold);
+      dot(x, 127, 13, '#173345');
+      text('✦', x, 128, 19, paper, 'center');
+      line(j ? 1508 : 32, 125, j ? 1450 : 90, 153, '#59718b', 4);
     }
-    ctx.globalAlpha = snow ? (overArt ? 0.45 : 0.23) + depth * 0.27
-      : 0.33 + 0.2 * Math.sin(i + t * 1.3) + depth * 0.18;
-    const size = depth > 0.7 ? 2 : 1;
-    ctx.fillRect(Math.round(x), Math.round(y), size, snow ? size + 1 : size);
-  }
-  ctx.restore();
-}
-
-export function drawGoal(ctx, colors, goals, kind, age, cars, arrival, reducedMotion, text, fitText, viewport) {
-  const { total, target } = goals[kind];
-  const gift = kind === 'gift', done = total >= target;
-  const unit = gift ? 'GIFTED SUBS' : 'BITS';
-  ctx.save();
-  ctx.translate(591, 22);
-  ctx.beginPath(); ctx.rect(gift ? 0 : -80, 0, gift ? 800 : 1120, 170); ctx.clip();
-  const t = reducedMotion ? 3.5 : age;
-  if (gift) train(ctx, t, reducedMotion ? Math.min(target, total) : cars, done, arrival, reducedMotion);
-  else orbit(ctx, t, done, arrival, reducedMotion);
-  ctx.restore();
-  drawAtmosphere(ctx, gift, t, viewport);
-  text((gift ? 'SNOW TRAIN' : 'EARTHRISE') + (done ? '  /  GOAL MET AT ' + number(target) : '  /  STREAM GOAL'), 60, 51, 22, colors.amber);
-  const heading = done ? number(total) + ' ' + unit : number(total) + ' / ' + number(target) + ' ' + unit;
-  fitText(heading, 58, 106, 512, heading.length > 19 ? 34 : 41, colors.white);
-  ctx.fillStyle = colors.border; ctx.fillRect(60, 123, 502, 7);
-  ctx.fillStyle = done ? colors.amber : colors.gameReply;
-  ctx.fillRect(60, 123, Math.round(502 * clamp(total / target)), 7);
-  text(pep(kind, total, target), 60, 169, 22, colors.teal);
-  for (const [i, key] of ['bits', 'gift'].entries()) {
-    const { leader } = goals[key];
-    const y = 53 + 77 * i;
-    text(key === 'bits' ? 'TOP CHEER' : 'TOP GIFTER', 1420, y, 20, colors.amber);
-    const amount = leader ? number(leader.amount) : '—';
-    ctx.font = '600 30px monospace';
-    const width = ctx.measureText(amount).width;
-    text(amount, 1860 - width, y + 34, 30, colors.white);
-    const name = leader?.name ?? 'Open spot';
-    ctx.font = '26px monospace';
-    const space = 424 - width;
-    const size = Math.max(18, Math.min(26, Math.floor(26 * space / ctx.measureText(name).width)));
-    fitText(name, 1420, y + 34, space, size, colors.teal);
+    const power = ball ? clamp(age / 0.57) * (1 - clamp((age - 0.57) * 9)) : 0;
+    const end = 239 - power * 92;
+    for (let i = 0; i < 20; i++)
+      line(
+          35 + i * (end - 35) / 20, 177 + (i % 2 ? 9 : -9), 35 + (i + 1) * (end - 35) / 20,
+          177 + (i % 2 ? -9 : 9), gold, 3);
+    box(end, 160, 10, 34, gold);
+    box(21, 157, 9, 40, red);
+    line(22, 200, 568, 200, '#325367', 3);
+    line(568, 200, 611, 174, '#6491a3', 3);
+    line(926, 173, 976, 200, '#6491a3', 3);
+    line(976, 200, 1512, 200, '#325367', 3);
+    const frac = fly % 1, which = Math.floor(fly) % 2;
+    const lift = (q) => ball && fly < n && age > 1.47 && q === which ? clamp(1 - frac * 3.6) : 0;
+    paddle(643, 1, lift(0));
+    paddle(895, -1, lift(1));
+    if (ball && fly < n) {
+      let x, y, r;
+      if (age < 1.6) {
+        const f = clamp((age - 0.57) / 1.03);
+        r = 45 - 32 * f;
+        x = end + 62 + 413 * f;
+        y = 150 - 23 * sin(pi * f) - 6 * f;
+        if (f > 0.01) line(x - 92, y, x, y, cyan + '99', 3);
+      } else {
+        const i = Math.floor(fly), f = frac;
+        const index = Math.min(order.length - 1, Math.floor(impact(i) / step)), m = order[index];
+        const x0 = i % 2 ? 824 : 714, x1 = i % 2 ? 714 : 824;
+        const u = f < 0.5 ? f * 2 : (f - 0.5) * 2, ty = m.y + m.h + 11;
+        x = f < 0.5 ? x0 + (m.x - x0) * u : m.x + (x1 - m.x) * u;
+        y = f < 0.5 ? ty + (144 - ty) * (1 - u) ** 1.55 : ty + (144 - ty) * u ** 1.55;
+        r = 12;
+        line(x - (f < 0.5 ? m.x - x0 : x1 - m.x) * 0.11, y + (f < 0.5 ? 9 : -9), x, y, '#a0eaff88', 5);
+        if (f >= 0.5) {
+          const t = (f - 0.5) * 2;
+          halo(m.x, m.y + 6, 48 * (1 - t) + 4, '#ffe6a790');
+          for (let j = 0; j < 24; j++) {
+            let a = j * 2.4;
+            box(m.x + t * cos(a) * 70, m.y + sin(a) * 30 * t + 54 * t * t, 6 - 5 * t, 4, j % 2 ? red : gold);
+          }
+          text('+' + (popped - impact(i)), m.x, m.y + 27 + t * 25, 19, paper, 'center');
+        }
+      }
+      halo(x, y, 2 * r, '#63e8ed85');
+      const shine = c.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r);
+      ['#fffce8', '#68d9e4', '#28738d', '#0b213b', '#aef5ef'].forEach((a, i) => shine.addColorStop(i / 4, a));
+      dot(x, y, r, shine);
+      if (age < 1.45) {
+        box(x - r * 1.15, y - 11, r * 2.3, 22, '#061727da');
+        text(ball.name, x, y + 1, 17, paper, 'center', r * 2.2);
+      }
+      text(ball.name + '   +' + ball.amount.toLocaleString() + ' BITS', 1228, 168, 25, gold, 'center', 415);
+    } else {
+      text(
+          arrival && arrival.before >= target ? 'BONUS  +' + amount :
+              total >= target                      ? 'WALL CLEARED' :
+      'READY  /  LAUNCH',
+          1220, 166, 24, total >= target ? gold : cyan, 'center');
+      dot(273, 179, 15, blue);
+      dot(268, 173, 5, paper);
+    }
+    hud(popped, target, '02   /   BITS GOAL', arrival?.name, gold, 'BITS');
   }
 }

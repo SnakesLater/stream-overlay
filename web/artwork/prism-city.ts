@@ -19,7 +19,7 @@ export const meta = {
   name: "prism city",
   category: "scenes",
   note: "a black spire and an orange cloud over a blue hour city and its river",
-  cols: 200,
+  cols: 386,
   rows: 100,
   cell: 1,
   fps: 15,
@@ -35,12 +35,12 @@ export const meta = {
   ],
 } satisfies Meta;
 
-const W = 200, H = 100;
-const LOOP = 12; // seconds, after which every motion is back where it began
+const W = meta.cols, H = 100;
+const LOOP = 12; // seconds, lighting and water cycle
 const TAU = Math.PI * 2;
 const BANK = 64; // the top of the viaduct, where the buildings stand
 const WL = 70; // the first row of water
-const TX = 100.5; // the tower's axis
+const TX = W / 2 + 0.5; // the tower's axis
 const SHAFT_HALF = 7; // the shaft's half width
 const HALF = 10; // the spire's, at its base
 const SHOULDER = 37; // where the shaft ends and the spire begins
@@ -126,7 +126,7 @@ export default function prismCity(): Frame {
   for (let x = -2, i = 0; x < W; i++) {
     const w = 5 + Math.floor(hash(i, 1) * 7);
     // a little taller toward the middle, where the tower draws them up
-    const top = 55 + Math.floor(hash(i, 2) * 6) - Math.round(7 * Math.exp(-(((x - 100) / 45) ** 2)));
+    const top = 55 + Math.floor(hash(i, 2) * 6) - Math.round(7 * Math.exp(-(((x - W / 2) / 45) ** 2)));
     back.push({ x0: x, x1: x + w, top, kind: hash(i, 3) < 0.5 ? 2 : 0 });
     x += w;
   }
@@ -134,13 +134,13 @@ export default function prismCity(): Frame {
     // a few tall ones, so the skyline has a shape and frames the tower
     { x0: 28, x1: 37, top: 41, kind: 0 },
     { x0: 59, x1: 67, top: 46, kind: 1 },
-    { x0: 141, x1: 150, top: 44, kind: 0 },
-    { x0: 166, x1: 173, top: 39, kind: 1 },
+    { x0: 234, x1: 243, top: 44, kind: 0 },
+    { x0: 259, x1: 266, top: 39, kind: 1 },
   ];
   for (let x = -3, i = 0; x < W; i++) {
     const w = 6 + Math.floor(hash(i, 11) * 9);
     let top = 52 + Math.floor(hash(i, 12) * 10);
-    if (x + w > 86 && x < 115) top = Math.max(top, 58); // keep the tower's shaft clear
+    if (x + w > TX - 14 && x < TX + 15) top = Math.max(top, 58); // keep the tower's shaft clear
     front.push({ x0: x, x1: x + w, top, kind: Math.floor(hash(i, 13) * 3) });
     x += w + Math.floor(hash(i, 14) * 2);
   }
@@ -172,11 +172,11 @@ export default function prismCity(): Frame {
 
       // the cloud, lit from below: hot orange along the base, cooler and
       // darker up into the lobes, brightest over the middle of the city
-      const d = cloudDist(xc, y);
+      const d = cloudDist(xc - 93, y);
       if (d < 1.2) {
         const c = smooth(1.2, -1.2, d);
         const lb = Math.pow(smooth(6, CLOUD_BASE, y), 1.6);
-        const hb = Math.exp(-(((xc - 98) / 40) ** 2));
+        const hb = Math.exp(-(((xc - TX + 2.5) / 40) ** 2));
         const puff = fbm(x * 0.09, y * 0.12, 4) - fbm(x * 0.09, (y + 2.5) * 0.12, 4); // billows that face down catch the light
         const belly = smooth(CLOUD_BASE - 7, CLOUD_BASE - 1, y) * 0.25; // the flat underside, closest to the streets
         const b = clamp(0.1 + 0.8 * lb * (0.55 + 0.45 * hb) + 1.0 * puff + belly);
@@ -190,7 +190,7 @@ export default function prismCity(): Frame {
       }
       if (m === SKY) {
         // the cloud's light spilling onto the sky round it, mostly underneath
-        const halo = Math.exp(-Math.max(0, d) / 4.5) * (0.08 + 0.22 * smooth(20, CLOUD_BASE + 4, y)) * Math.exp(-(((xc - 96) / 50) ** 2));
+        const halo = Math.exp(-Math.max(0, d) / 4.5) * (0.08 + 0.22 * smooth(20, CLOUD_BASE + 4, y)) * Math.exp(-(((xc - TX + 4.5) / 50) ** 2));
         cr += halo, cg += halo * 0.45, cb += halo * 0.12;
         if (y < 26 && d > 3 && hash(x, r * 3 + 11) > 0.99) stars.push([k, 1 + Math.floor(hash(x, r) * 3), hash(r, x) * TAU]);
       }
@@ -321,7 +321,7 @@ export default function prismCity(): Frame {
     const run = (tl % 4) / 1.6;
     const flare = Math.exp(-((((tl % 4) - 1.75) / 0.35) ** 2));
     const blink = tl % 1.5 < 0.3 ? 1 : 0.15;
-    const head = ((tl / LOOP) * 300 + 130) % 300 - 10; // the train's nose
+    const head = ((t * 25 + W / 2 + 30) % (W + 100)) - 10; // the train's nose
 
     // --- the city ----------------------------------------------------------
     fF.set(flo);

@@ -24,7 +24,7 @@ GPU and CPU readings. Cassette and MiniDisc alternate on successive MAGI
 visits. `&deck=tape` and `&deck=disc` choose a specific transport. The MAGI
 activity log sits to the left of the square radar. Subs, follows, Bits, and
 observed viewer peaks occupy its corners. Mod status is a plotted glyph.
-Radar history is separate from per-launch goals and stays in the ignored
+Radar history is separate from stream goals and stays in the ignored
 local ledger. `preview=comm` uses fictional corner values and log entries.
 MAGI assigns recent chat and event contacts stable home slots, capped at 24.
 Glyphs spawn in place, then glide between sweep crossings and hold for one
@@ -262,9 +262,10 @@ rows reflecting the same curtain field. Detailed Aurora Fjord is now complete:
 one shared curtain field lights the native center, authored mountain ends and
 water reflections, with compatible shore/pines/dock detail and the main cabin intact.
 
-The maze is a seeded 28×3-cell puzzle: eight seconds to think, one cell every
-0.32 seconds, then a completed-route hold. Its bounded 40-second visit cannot
-truncate even the longest route; hidden/covered time pauses the dwell.
+The seeded 63×7 maze gives viewers 20 seconds to think, traces the
+route over 16 seconds and holds for four. The clock pauses when the
+panel is hidden or covered. Morse shows one word at a time with
+aligned letter groups and a synchronized pulse.
 Maze/path geometry is cached. Other ordinary art keeps its 15-second visit,
 except the bounded 72-second Lava Lounge conversation card.
 
@@ -287,12 +288,10 @@ and reflection between two mirrored volcano crops, with a shared random
 lava hue per visit. Both old scene pins still work. There are 38 cards;
 marquee is excluded from the random art bag and gets its own panel visit.
 
-The six remaining landscapes have authored scenery: Highway's station, poles,
-cables and billboard; Prism City's promenade, bridge approaches, tram stop
-and continued train; Desert's dunes/outcrop/caravan; Storm's fence, poles,
-barn and source-timed flash; Ghats' shrine, steps, lamps and boat; Orbit's
-continued limb, sparse debris and distant satellite. Existing core framing
-and motion remain, with Tokyo's full-view change as the explicit exception.
+Night Highway alternates a motel on the right with a fuel stop on the
+left every six seconds. A pinned drive loops every 12 seconds. Snow Train,
+Prism City, Desert, Storm, Ghats and Orbit draw across the strip.
+Tokyo keeps the full central alley and adds storefronts and reflections.
 
 Lava Wall/Lounge uses native rows 28–99 (the bottom three shelves), extended
 lamp bays, the exact neon lettering, cat, counter and two patrons. Per-visit
@@ -363,8 +362,9 @@ cached end colors; an optional paint function stamps cached decorations on
 the same clock. createScenicRenderer calls that decorator in both worker and
 fallback paths. Keep random appearance choices in the supplied seed.
 
-The three goal PNG/WebM pairs remain active, including reduced-motion and
-startup stills. The former automatic now-playing ticker is gone, but an
+The [MAGI goal boards](usage.md#magi-stream-goals) draw on the canvas.
+Reduced motion shows the final board immediately. The server saves goals
+separately from radar history. The former automatic now-playing ticker is gone, but an
 explicit authenticated strip effect remains a supported compatibility path.
 
 ## Checks and remaining limitations
@@ -410,8 +410,7 @@ worker/fallback playback from running and suspended contexts; 93 JS tests pass.
 Strict browser autoplay still requires a user gesture. The user confirmed the
 cue became audible after clicking inside the actual overlay webpage, which is
 captured via PipeWire; no native OBS browser source is involved. This confirms
-local audibility, not a separate recording/stream-track audit. In-memory goal
-totals reset on server restart.
+local audibility, not a separate recording/stream-track audit.
 Capture now retries failed/ended children after two seconds, reaps them and
 rediscovers the default output monitor, without changing FFT/gain/response.
 There is no microphone or fixed-machine fallback. Theme lookup follows

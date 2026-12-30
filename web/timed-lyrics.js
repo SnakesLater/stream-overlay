@@ -35,7 +35,8 @@ export function timedLyric(quote) {
     const sourceRelease = quote.wordReleases?.[index];
     const start = sourceStart - removed;
     const omission = OMITTED.test(text);
-    const release = !omission && sourceRelease > sourceStart && sourceRelease <= quote.wordStarts[index + 1]
+    const nextStart = quote.wordStarts[index + 1] ?? quote.songSeconds;
+    const release = !omission && sourceRelease > sourceStart && sourceRelease <= nextStart
       ? sourceRelease - removed : undefined;
     if (omission && index + 1 < quote.wordStarts.length) {
       removed += Math.max(0, quote.wordStarts[index + 1] - quote.wordStarts[index] - OMISSION_HOLD);

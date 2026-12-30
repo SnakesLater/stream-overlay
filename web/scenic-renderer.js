@@ -22,7 +22,7 @@ export function createScenicRenderer(canvas, scene, {
   for (let ink = 0; ink < inks.length; ink++) for (let level = 0; level < 4; level++) {
     const at = (ink * 4 + level) * 4;
     for (let c = 0; c < 3; c++) shades[at + c] = background[c] + (inks[ink][c] - background[c]) * COVER[level];
-    shades[at + 3] = 255;
+    shades[at + 3] = scene.meta.clearGaps && !level ? 0 : 255;
   }
   const packed = new Uint32Array(shades.buffer), pixels = new Uint32Array(image.data.buffer);
   const color = new Uint8Array(cols * rows);
@@ -36,6 +36,7 @@ export function createScenicRenderer(canvas, scene, {
         pixels[at] = packed[ink * 4 + level];
       }
       source.putImageData(image, 0, 0);
+      if (scene.meta.clearGaps) ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(field, 0, 0, canvas.width, canvas.height);
       frame.paint?.(ctx, canvas.width, canvas.height, time);
       return frame.events?.(time) || [];

@@ -70,3 +70,14 @@ test('the console can opt into capped 30fps without changing the ordinary 12fps 
   const player=h.api.mountScenic(h.canvas,h.scene,{width:20,height:12,fps});player.setPlaying(true);assert.equal(h.interval(),1000/expected);h.tick();assert.equal(times.at(-1),1/expected);player.setPlaying(false);assert.equal(h.playing(),false);player.destroy();
  }
 });
+
+test('a gap between lava lamps clears previous ink without dimming the glass',()=>{
+  const h=harness();
+  h.scene.meta.clearGaps=true;
+  let clears=0;
+  h.context.clearRect=()=>clears++;
+  const renderer=h.api.createScenicRenderer(h.canvas,h.scene,{width:20,height:12});
+  renderer.render(0);
+  assert.deepEqual([...h.field().pixels].filter((_,i)=>i%4===3),[0,255,255,255]);
+  assert.equal(clears,1);
+});

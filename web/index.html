@@ -52,13 +52,14 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
 #camera-video.on { display: block; }
 #chat { right: 32px; top: 32px; width: 464px; height: 784px; background: transparent;
   border: 1px solid transparent; display: flex; flex-direction: column; z-index: 1; }
-#chat-head { display: flex; align-items: center; min-height: 40px; padding: 2px 14px;
+#chat-head { position: relative; top: var(--chat-shift, 3px); display: flex; align-items: center; min-height: 40px; padding: 2px 14px;
   overflow: hidden; border-bottom: 1px solid transparent; }
-#ttfx-chat { position: relative; top: 2px; flex: none; width: calc(100% + 14px); height: 34px;
+#ttfx-chat { position: relative; top: 1.5px; flex: none; width: calc(100% + 14px); height: 34px;
   overflow: hidden; pointer-events: none; }
-#chat-log { flex: 1; overflow: hidden; padding: 16px 20px; font-size: 24px;
+#chat-log { position: absolute; inset: var(--chat-start, 48px) 0 auto; height: var(--chat-height, calc(100% - 56px));
+  overflow: hidden; padding: 0 20px; font-size: 24px;
   font-family: monospace; overflow-wrap: anywhere;
-  line-height: 1.4; }
+  line-height: var(--chat-pitch, 47px); }
 #strip { left: 0; bottom: 0; width: 1920px; height: 264px; position: absolute;
   z-index: 1; overflow: visible; isolation: isolate; }
 #audio-visualizer { position: absolute; left: 0; top: 50%; transform: translateY(-50%);
@@ -69,6 +70,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
 /* Artwork fills the frame's 1854×206 interior; geometry is in panel-layout.js. */
 .panel-art { position: absolute; pointer-events: none; z-index: 1; font-variant-numeric: tabular-nums; }
 #strip:not(.raiding) #audio-visualizer,
+#strip.goal-reveal #audio-visualizer,
 #strip.radar-closeup #audio-visualizer { top: calc(50% + var(--panel-offset)); }
 #strip.raiding .panel-art { visibility: hidden; }
 #strip.raiding:not(.radar-closeup) #ttfx-strip { visibility: hidden; }
@@ -78,19 +80,19 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
 #debug { position: absolute; top: 8px; left: 8px; font-size: 12px; color: var(--muted);
   display: none; background: rgba(0,0,0,.5); padding: 6px 8px; border-radius: 4px; }
 body.debug #debug { display: block; }
-@keyframes chat-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.chat-row { margin-bottom: 10px; animation: chat-in .25s ease-out; }
+@keyframes chat-in { from { opacity: 0; } to { opacity: 1; } }
+.chat-row { margin: 0; animation: chat-in .25s ease-out; }
 .chat-message { padding: 2px 5px; border-radius: 4px;
   background: color-mix(in srgb, var(--bg-darker) 62%, transparent);
-  box-shadow: 0 0 7px 4px color-mix(in srgb, var(--bg-darker) 44%, transparent);
+  box-shadow: 0 0 4px 1px color-mix(in srgb, var(--bg-darker) 44%, transparent);
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
   text-shadow: 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000; }
 .chat-author { font-weight: 700; }
-.chat-emote { height: 1.4em; max-width: 100%; vertical-align: middle; margin: 0 2px; }
+.chat-emote { height: 1.3em; max-width: 100%; vertical-align: -0.35em; margin: 0 2px; }
 .chat-emote-missing { font-size: 18px; }
 .chat-row.chat-expired { opacity: 0; transition: opacity .8s ease; }
 .chat-paused .chat-row { animation: none; transition: none; }
-.chat-prompt { height: 1.4em; }
+.chat-prompt { height: var(--chat-pitch, 47px); }
 .chat-prompt[hidden] { display: none; }
 .chat-cursor { color: var(--fg); text-shadow: 0 0 4px #000, 0 1px 2px #000; }
 .chat-cursor.is-off { visibility: hidden; }
@@ -239,6 +241,9 @@ body.debug #debug { display: block; }
         theme: window.Overlay.terminalTheme || { background: "transparent", foreground: getComputedStyle(document.documentElement).getPropertyValue("--fg").trim() },
       });
       term.open(el);
+      // Consume TTFX's cursor restore for binary and text frames alike.
+      term.parser.registerCsiHandler({ prefix: '?', final: 'h' },
+        params => params.length === 1 && params[0] === 25);
       term.write('\x1b[?25l');
       // The GPU glyph atlas renders the full-screen effect in one pass.
       // xterm falls back to its built-in renderer if WebGL cannot start.
@@ -249,7 +254,23 @@ body.debug #debug { display: block; }
       if (el.id !== "ttfx-strip" && el.id !== "ttfx-chat" && window.WebglAddon) {
         try {
           const Addon = window.WebglAddon.WebglAddon || window.WebglAddon;
-          term.loadAddon(new Addon());
+          const addon = new Addon();
+          term.loadAddon(addon);
+          if (el.id === 'ttfx') {
+            // Some scaled browser sources report CSS pixels to the WebGL
+            // resize observer. A mismatched backing store clips whole rows.
+            // Check after the first resize and let xterm use its DOM renderer
+            // only when the glyph and link layers disagree.
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              const links = el.querySelector('.xterm-link-layer');
+              const glyphs = el.querySelector('.xterm-screen > canvas:not(.xterm-link-layer)');
+              if (links && glyphs && Math.abs(links.height - glyphs.height) > rows &&
+                  window.Overlay.ttfxTerms.bg?.term === term) {
+                addon.dispose();
+                window.Overlay.emit('ttfx-grid', {cols, rows});
+              }
+            }));
+          }
         } catch (e) {}
       }
       return term;
@@ -386,8 +407,6 @@ body.debug #debug { display: block; }
             const e2 = tTerms[t] || tTerms.bg;
             if (e2) {
               e2.term.write(s);
-              // TTFX restores the cursor once when an effect finishes.
-              if (s.includes("\x1b[?25h")) e2.term.write("\x1b[?25l");
             }
           }
           if (queue.length) more = true;
@@ -406,7 +425,6 @@ body.debug #debug { display: block; }
       if (paced.needsStartup[t]) {
         paced.needsStartup[t] = false;
         entry.term.write(d.data);
-        if (d.data.includes("\x1b[?25h")) entry.term.write("\x1b[?25l");
         return;
       }
       const queue = paced.pending[t] || (paced.pending[t] = []);
@@ -437,13 +455,10 @@ body.debug #debug { display: block; }
   const radarPreview = preview === 'radar';
   const commPreview = radarPreview || preview === 'comm';
   const chat = window.OverlayPanel.mountChat(document.getElementById("chat-log"));
-  const faceoff = window.OverlayPanel.mountFaceoff(document.querySelector("#faceoff"), preview, new URLSearchParams(location.search).has("panel"),
-    event => audioPanel?.updateActivity({event}));
   window.Overlay.on("chat", message => {chat.append(message);faceoff.observe(message);if(!radarPreview)audioPanel?.observeChat(message);});
   window.Overlay.on('chat-delete', message => chat.remove(message.id));
   window.Overlay.on('chat-clear-user', message => {chat.clearUser(message.user_id);audioPanel?.removeContact(message.user_id);});
   window.Overlay.on('chat-clear', () => {chat.clear();if(!radarPreview)audioPanel?.clearContacts();});
-  window.Overlay.on('visibility', ({ visible }) => { chat.setVisible(visible); faceoff.setVisible(visible); });
 
   // Alert text is rendered by the ttfx alert terminal; the DOM container just toggles.
   window.Overlay.on("alert", () => {
@@ -462,18 +477,45 @@ body.debug #debug { display: block; }
   window.Overlay.audioLevel = 0;
   const visualizer = document.getElementById("audio-visualizer");
   const audioPanel = visualizer && window.OverlayPanel
-    ? window.OverlayPanel.mountPanel(visualizer)
-    : null;
+    ? window.OverlayPanel.mountPanel(visualizer) : null;
+  const faceoff = window.OverlayPanel.mountFaceoff(document.querySelector("#faceoff"), preview,
+    new URLSearchParams(location.search).has("panel"), audioPanel);
+  window.Overlay.on('visibility', ({ visible }) => {
+    chat.setVisible(visible);
+    faceoff.setVisible(visible);
+  });
   // Explicit, page-local display overrides. Passing null restores live input.
   window.updateTelemetry = data => audioPanel?.updateTelemetry(data) ?? false;
   window.pushTwitchEvent = event => audioPanel?.pushTwitchEvent(event) ?? false;
+  function chatGrid(top, pitch, chatTop, height) {
+    // Align the header and every following line to consecutive cell boundaries.
+    // At some device scales the first line starts above the header's layout
+    // box. Negative CSS padding would invalidate the entire chat padding rule.
+    const headerCenter = 21;
+    const gap = top + Math.round((chatTop + headerCenter - top) / pitch) * pitch - chatTop;
+    const start = gap + pitch / 2;
+    const rows = Math.floor((height - start) / pitch);
+    return { shift: gap - headerCenter, start, height: rows * pitch };
+  }
   function updateSpectrumGrid() {
     const background = window.Overlay.ttfxTerms?.bg;
     const screen = document.querySelector('#ttfx .xterm-screen');
     if (!background || !screen) return;
     const bounds = screen.getBoundingClientRect(), stageBounds = stage.getBoundingClientRect();
     const scale = STAGE_W / stageBounds.width;
-    audioPanel?.updateSpectrumGrid({ left: (bounds.left - stageBounds.left) * scale,
+    // Dot rows sit halfway down each cell. Snap the prompt to the nearest
+    // boundary, including wrapped messages and working in unscaled stage pixels.
+    const rowPitch = bounds.height * scale / background.rows;
+    const top = (bounds.top - stageBounds.top) * scale;
+    const chat = document.getElementById('chat');
+    const grid = chatGrid(top, rowPitch, chat.offsetTop + chat.clientTop, chat.clientHeight);
+    chat.style.setProperty('--chat-shift', grid.shift + 'px');
+    const log = document.getElementById('chat-log');
+    chat.style.setProperty('--chat-pitch', rowPitch + 'px');
+    chat.style.setProperty('--chat-start', grid.start + 'px');
+    chat.style.setProperty('--chat-height', grid.height + 'px');
+    log.scrollTop = log.scrollHeight;
+    audioPanel?.updateSpectrumGrid({ rowPitch, left: (bounds.left - stageBounds.left) * scale,
       width: bounds.width * scale, cols: background.cols,
       dotFont: `${background.term.options.fontWeight} ${background.term.options.fontSize}px ${background.term.options.fontFamily}` });
   }
@@ -601,6 +643,14 @@ body.debug #debug { display: block; }
     window.Overlay.on('visibility',setRadarDemoVisible);
     setRadarDemoVisible({visible:window.Overlay.visible});
   }
+  if (preview === 'faceoff') {
+    const kind = new URLSearchParams(location.search).get('promo');
+    // Fictional banners only. No contacts, totals, radar follow-ups or gift ledger.
+    const fixtures = kind === 'gift-single' ? [singleGift] :
+      previews.filter(p => kind === 'all' || kind === p.kind);
+    faceoff.previewPromos(fixtures.map(({kind, channel, name_color, amount, viewers, reward}) =>
+      ({kind, channel, name_color, amount, viewers, reward})));
+  }
   const selected = previews.filter(p => preview === 'all' || preview === p.kind);
   if (selected.length) setTimeout(() => {
     if (selected.some(alert => alert.radar_gift === 'preview-batch')) {
@@ -663,7 +713,10 @@ body.debug #debug { display: block; }
   });
   function connect() {
     // Controls keep replay IDs; replaceable media has its own bounded transport.
-    es = new EventSource(useMediaSocket ? '/events?transport=websocket' : '/events');
+    const events = new URL('/events', location.href);
+    if (useMediaSocket) events.searchParams.set('transport','websocket');
+    if (faceoff.seconds) events.searchParams.set('duel',faceoff.seconds);
+    es = new EventSource(events);
     es.onmessage = (ev) => {
       let msg; try { msg = JSON.parse(ev.data); } catch { return; }
       window.Overlay.emit(msg.type, msg);

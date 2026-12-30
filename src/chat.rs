@@ -5,7 +5,7 @@ use std::{
     net::{Shutdown, TcpStream},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
     },
 };
 
@@ -32,54 +32,109 @@ impl Recent {
     }
 }
 #[derive(Default)]
+enum Transport {
+    #[default]
+    Connecting,
+    EventSub,
+    Irc {
+        channel: String,
+        socket: Option<TcpStream>,
+    },
+}
+
+#[derive(Default)]
 pub struct Chat {
+    pub faceoff: crate::faceoff::League,
     pub emotes: Arc<Catalog>,
     seen: Mutex<Recent>,
     deleted: Mutex<Recent>,
-    irc_started: AtomicBool,
-    irc_stopped: AtomicBool,
-    irc_socket: Mutex<Option<TcpStream>>,
+    transport: Mutex<Transport>,
+    irc_worker: OnceLock<()>,
+    irc_requested: Condvar,
     channel_started: AtomicBool,
 }
 impl Chat {
     pub fn transport(&self) -> &'static str {
-        if !self.irc_enabled() {
-            "eventsub"
-        } else if self.irc_started.load(Ordering::Acquire) {
-            "irc-fallback"
-        } else {
-            "connecting"
+        match &*self.transport.lock().unwrap() {
+            Transport::Connecting => "connecting",
+            Transport::EventSub => "eventsub",
+            Transport::Irc { .. } => "irc-fallback",
         }
     }
+
+    fn select(&self, next: Transport) {
+        let mut current = self.transport.lock().unwrap();
+        if let Transport::Irc { channel, socket } = &mut *current {
+            // A partial welcome can request the same fallback as a disconnect.
+            if matches!(&next, Transport::Irc { channel: new, .. } if new == channel) {
+                return;
+            }
+            if let Some(stream) = socket.take() {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+        *current = next;
+        self.irc_requested.notify_one();
+    }
+
     pub fn ensure_irc(self: &Arc<Self>, tx: EventHub, channel: &str) {
-        if self.irc_stopped.load(Ordering::Acquire) || self.irc_started.swap(true, Ordering::AcqRel)
-        {
-            return;
+        self.select(Transport::Irc {
+            channel: channel.into(),
+            socket: None,
+        });
+        // One reader for the lifetime of this server. Park it between outages
+        // so a rapid disconnect/recovery cannot leave two readers racing.
+        self.irc_worker.get_or_init(|| {
+            let chat = self.clone();
+            std::thread::spawn(move || crate::twitch_irc_loop(tx, chat));
+        });
+    }
+
+    pub fn wait_for_irc(&self) -> String {
+        let mut transport = self.transport.lock().unwrap();
+        loop {
+            if let Transport::Irc { channel, .. } = &*transport {
+                return channel.clone();
+            }
+            transport = self.irc_requested.wait(transport).unwrap();
         }
-        let chat = self.clone();
-        let channel = channel.to_owned();
-        std::thread::spawn(move || crate::twitch_irc_loop(tx, chat, channel));
     }
-    pub fn irc_enabled(&self) -> bool {
-        !self.irc_stopped.load(Ordering::Acquire)
-    }
-    pub fn register_irc(&self, stream: &TcpStream) -> bool {
-        let mut socket = self.irc_socket.lock().unwrap();
-        if !self.irc_enabled() {
-            return false;
+
+    pub fn register_irc(&self, requested: &str, stream: &TcpStream) -> bool {
+        let mut transport = self.transport.lock().unwrap();
+        if let Transport::Irc { channel, socket } = &mut *transport {
+            if channel == requested {
+                *socket = stream.try_clone().ok();
+                return socket.is_some();
+            }
         }
-        *socket = stream.try_clone().ok();
-        socket.is_some()
+        false
     }
+
+    pub fn irc_connected(&self) -> bool {
+        matches!(
+            *self.transport.lock().unwrap(),
+            Transport::Irc {
+                socket: Some(_),
+                ..
+            }
+        )
+    }
+
     pub fn forget_irc(&self) {
-        self.irc_socket.lock().unwrap().take();
-    }
-    pub fn eventsub_ready(&self) {
-        self.irc_stopped.store(true, Ordering::Release);
-        if let Some(socket) = self.irc_socket.lock().unwrap().take() {
-            let _ = socket.shutdown(Shutdown::Both);
+        if let Transport::Irc { socket, .. } = &mut *self.transport.lock().unwrap() {
+            *socket = None;
         }
     }
+
+    pub fn eventsub_ready(&self) {
+        self.select(Transport::EventSub);
+    }
+
+    pub fn unconfigured(&self) {
+        self.select(Transport::Connecting);
+    }
+
     pub fn ensure_channel_emotes(self: &Arc<Self>, id: &str) {
         if self.channel_started.swap(true, Ordering::AcqRel) {
             return;
@@ -93,11 +148,12 @@ impl Chat {
             }
         });
     }
-    pub fn publish(&self, tx: &EventHub, message: Value) {
+    pub fn publish(&self, tx: &EventHub, mut message: Value) {
         let id = message["id"].as_str().unwrap_or("");
         if self.deleted.lock().unwrap().set.contains(id) || !self.seen.lock().unwrap().insert(id) {
             return;
         }
+        self.faceoff.observe(&mut message);
         tx.send(message.to_string());
     }
     pub fn event(&self, tx: &EventHub, kind: &str, event: &Value) -> bool {
@@ -266,7 +322,40 @@ mod tests {
         assert_eq!(parts[0]["value"], "🌵 ");
         assert_eq!(parts[1]["code"], "Kappa");
         assert_eq!(parts[2]["value"], "!");
+    }
+
+    #[test]
+    fn fallback_can_resume_after_eventsub_and_ignores_duplicate_requests() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let chat = Arc::new(Chat::default());
+        // Drive the reader manually using a loopback socket instead of Twitch.
+        chat.irc_worker.set(()).unwrap();
+        let tx = EventHub::new();
+        let fallback = || chat.ensure_irc(tx.clone(), "test");
+        assert_eq!(chat.transport(), "connecting");
         chat.eventsub_ready();
-        assert!(!chat.irc_enabled());
+        assert_eq!(chat.transport(), "eventsub");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        for _ in 0..2 {
+            fallback();
+            assert_eq!(chat.transport(), "irc-fallback");
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            assert!(!chat.register_irc("stale", &client));
+            assert!(chat.register_irc(&chat.wait_for_irc(), &client));
+            fallback();
+            assert!(chat.irc_connected());
+            chat.eventsub_ready();
+            assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+            assert!(!chat.irc_connected());
+            assert!(!chat.register_irc("test", &client));
+            assert_eq!(chat.transport(), "eventsub");
+        }
+        chat.unconfigured();
+        assert_eq!(chat.transport(), "connecting");
     }
 }

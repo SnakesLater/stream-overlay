@@ -97,3 +97,14 @@ test('gesture unlocks retain their listeners until destroy, which prevents futur
   p.sound.play('lounge');assert.equal(p.starts.length,2);p.sound.destroy();assert.equal(p.listeners.size,0);
   p.sound.play('lounge');assert.equal(p.starts.length,2);
 });
+
+test('compact promo cues keep the same pitches and finish sooner even after unlocking',async()=>{
+  const standard=setup(), compact=setup({state:'suspended'});
+  standard.sound.play('raid');
+  compact.sound.play('raid',{compact:true});
+  await compact.resume();
+  assert.equal(compact.starts.length,standard.starts.length);
+  assert.deepEqual(compact.notes.map(n=>n[1][0][0]),standard.notes.map(n=>n[1][0][0]));
+  assert.ok(Math.max(...compact.stops)-compact.starts[0] < .55);
+  assert.ok(Math.max(...standard.stops)-standard.starts[0] > .9);
+});

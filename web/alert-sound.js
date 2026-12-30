@@ -21,10 +21,11 @@ export function alertSound() {
   const voices = new Set();
   let audio, pending, resuming = false, destroyed = false;
 
-  function schedule(ctx, [wave, notes]) {
+  function schedule(ctx, [wave, notes], compact) {
     const onset = ctx.currentTime + .015;
+    const scale = compact ? .55 : 1;
     for (const [offset, frequency, duration, peak, endFrequency] of notes) {
-      const start = onset + offset, stop = start + duration;
+      const start = onset + offset * scale, stop = start + duration * scale;
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.type = wave;
       osc.frequency.setValueAtTime(frequency, start);
@@ -46,9 +47,9 @@ export function alertSound() {
 
   function flush() {
     if (destroyed || audio?.state !== 'running' || !pending) return;
-    const {cue, deadline, isCurrent} = pending;
+    const {cue, deadline, isCurrent, compact} = pending;
     pending = null;
-    if (performance.now() <= deadline && isCurrent()) schedule(audio, cue);
+    if (performance.now() <= deadline && isCurrent()) schedule(audio, cue, compact);
   }
 
   function context() {
@@ -96,17 +97,17 @@ export function alertSound() {
   const gestures = ['pointerdown', 'pointerup', 'keydown'];
   if (enabled) for (const event of gestures) window.addEventListener(event, unlock);
   return {
-    play(kind, {isCurrent = () => true, maxDelayMs = 250} = {}) {
+    play(kind, {isCurrent = () => true, maxDelayMs = 250, compact = false} = {}) {
       const cue = cues.get(kind);
       if (!cue || !isCurrent()) return;
       const ctx = context();
       if (!ctx) return;
       if (ctx.state === 'running') {
         pending = null;
-        schedule(ctx, cue);
+        schedule(ctx, cue, compact);
         return;
       }
-      pending = {cue, isCurrent, deadline: performance.now() + Math.max(0, maxDelayMs)};
+      pending = {cue, isCurrent, compact, deadline: performance.now() + Math.max(0, maxDelayMs)};
       resume(ctx);
     },
     stop,
